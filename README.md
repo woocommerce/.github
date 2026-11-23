@@ -38,7 +38,8 @@ Plugin repositories keep the event triggers, required checks, and repository set
 Both release callers take `with.deploy`. The default, `plugin`, keeps the current behaviour. With `central`, the credentialed steps move to the central release workflow, so the callers forward no secrets except `ORG_DOWNLOADS` for E2E:
 
 - Start Release bumps the versions and compiles the changelog on the dispatched trunk commit. Instead of pushing the branch, it uploads them as a `release-patch-<run attempt>` artifact (`release.patch` and `release.json`).
-- Publish release stops after creating the GitHub release. It doesn't deploy, merge, roll the milestone or send Slack notifications.
+- Publish release names the build artifact `release-candidate-<commit>-<run attempt>` and stops after creating the GitHub release. It doesn't deploy, merge, roll the milestone or send Slack notifications.
+
 ### Local CI receipts
 
 Both shared PR workflows support `gh local-ci` on same-repository pull requests. Before opting in, verify that a separate workflow runs the plugin's full CI suite without receipts on every push to the base branch or as a required merge-queue check. Run spelling, PHP and JavaScript checks, PHPStan, workflow lint, PHPUnit, integration tests, the package build, Plugin Check, and E2E as applicable to the plugin. A base-branch run tests the commit that landed. A merge-queue run tests the candidate before it lands.

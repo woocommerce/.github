@@ -123,13 +123,16 @@ jobs:
           }
 
       # Fail here with a clear message, and retry while a new token propagates, rather than leave a
-      # missing, expired or revoked token to the download step.
+      # missing, expired or revoked token to the download step. WordPress.org entries need no token,
+      # and central mints none for a plugin that lists only those.
       - name: Check the private plugins token
         if: ${{ inputs.release-environment && env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins }}
         timeout-minutes: 2
         env:
           TOKEN: ${{ secrets.PRIVATE_PLUGINS_TOKEN }}
+          PLUGINS: ${{ toJSON(fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).privatePlugins) }}
         run: |
+          jq -e 'any(.[]; (.suites | index("e2e")) and .source != "wordpress.org")' <<< "$PLUGINS" > /dev/null || exit 0
           if [[ -z "$TOKEN" ]]; then
             echo "::error::The release environment has no PRIVATE_PLUGINS_TOKEN. Check that .github/a8c-release.json lists the private plugins, then press the private plugins token task in Releases V2 and Build and tag again within the hour."
             exit 1

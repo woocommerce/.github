@@ -1,11 +1,14 @@
 name: Start Release (central deploy)
 
-# Central-deploy counterpart of plugin-release-start.yml. It bumps the versions and compiles the
-# changelog on the dispatched trunk commit like Start Release, but pushes nothing: it uploads the
-# result as a release-patch-<run attempt> artifact (release.patch and release.json). The central
-# release workflow, which holds the release credentials, checks this run and opens the release
-# branch, PR and next milestone. The caller keeps the workflow_dispatch inputs and forwards no secrets.
-# Until plugin-release-start.yml is removed, apply changes to the steps both share here too.
+# Woo's implementation of the "Prepare: release-start.yml" step of Automattic/release-central's
+# release contract, and the central-deploy counterpart of plugin-release-start.yml. Central checks
+# the artifact this run uploads, never that this workflow ran: change it only with the contract. It
+# bumps the versions and compiles the changelog on the dispatched trunk commit like Start Release,
+# but pushes nothing: it uploads the result as a release-patch-<run attempt> artifact (release.patch
+# and release.json). The central release workflow, which holds the release credentials, checks this
+# run and opens the release branch, PR and next milestone. The caller keeps the workflow_dispatch
+# inputs and forwards no secrets. Until plugin-release-start.yml is removed, apply changes to the
+# steps both share here too.
 #
 #   start:
 #     name: Start

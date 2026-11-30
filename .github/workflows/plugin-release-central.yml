@@ -5,8 +5,14 @@ name: Publish release (central deploy)
 # with Plugin Check and E2E, and creates the GitHub release. It stops there: the central release
 # workflow deploys that archive, merges the release pull request and closes the milestone. The
 # caller keeps the workflow_dispatch input, runs from trunk and holds the concurrency group. It
-# forwards no secrets beyond ORG_DOWNLOADS for E2E; don't use `secrets: inherit`. Its jobs repeat
-# plugin-release.yml's up to the GitHub release: until that workflow is removed, apply changes to both.
+# forwards no secret but PRIVATE_PLUGINS_TOKEN; don't use `secrets: inherit`. Its jobs repeat
+# plugin-release.yml's up to the GitHub release: until that workflow is removed, apply changes to
+# both, except the private plugins token.
+#
+# PRIVATE_PLUGINS_TOKEN is a one-hour read token for the private plugins that the central private
+# plugins token workflow writes to the plugin's trunk-only `release` environment before this run.
+# The caller passes it by name, though it exists only in that environment: GitHub gives its value to
+# the jobs here that name `release`, E2E and the final job that revokes it.
 #
 #   publish:
 #     name: Publish
@@ -20,7 +26,7 @@ name: Publish release (central deploy)
 #     with:
 #       branch: ${{ inputs.branch }}
 #     secrets:
-#       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
+#       PRIVATE_PLUGINS_TOKEN: ${{ secrets.PRIVATE_PLUGINS_TOKEN }}
 
 on:
   workflow_call:
@@ -30,8 +36,8 @@ on:
         type: string
         required: true
     secrets:
-      # Private plugin downloads for E2E.
-      ORG_DOWNLOADS:
+      # Private plugin downloads for E2E, from the `release` environment.
+      PRIVATE_PLUGINS_TOKEN:
         required: false
 
 permissions:
@@ -194,8 +200,9 @@ jobs:
           sha256: ${{ needs.build_project.outputs.sha256 }}
           checkout-ref: ${{ needs.check-versions.outputs.commit }}
           trusted-plugins: true
+          release-environment: true
         secrets:
-          ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
+          PRIVATE_PLUGINS_TOKEN: ${{ secrets.PRIVATE_PLUGINS_TOKEN }}
 
     check-release-archive:
         if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.pluginCheck }}
@@ -293,3 +300,34 @@ jobs:
             - name: Hand over to the central release workflow
               run: |
                 echo "Released \`${RELEASE_ARCHIVE}\` for ${RELEASE_VERSION} (SHA-256 \`${CANDIDATE_SHA256}\`). The central release workflow deploys it, merges the release PR and closes the milestone." >> "$GITHUB_STEP_SUMMARY"
+
+    # Revoke the private plugins token once the jobs that read it are done, whatever they did. Best
+    # effort: the token expires an hour after central wrote it, and a failure here must not fail the
+    # release, which central needs to be a successful run.
+    revoke-private-plugins-token:
+        if: ${{ always() }}
+        name: Revoke the private plugins token
+        needs: [ check-versions, e2e-tests, release ]
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        continue-on-error: true
+        permissions: {}
+        # For its secret only: this job deploys nothing.
+        environment:
+          name: release
+          deployment: false
+
+        steps:
+
+            - name: Revoke the private plugins token
+              timeout-minutes: 2
+              env:
+                TOKEN: ${{ secrets.PRIVATE_PLUGINS_TOKEN }}
+              run: |
+                if [[ -z "$TOKEN" ]]; then
+                  echo "No private plugins token to revoke."
+                elif GH_TOKEN="$TOKEN" timeout 60 gh api --method DELETE installation/token --silent; then
+                  echo "Revoked the private plugins token."
+                else
+                  echo "::warning::Could not revoke the private plugins token. It expires an hour after central wrote it."
+                fi

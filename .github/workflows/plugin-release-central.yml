@@ -1,18 +1,23 @@
 name: Publish release (central deploy)
 
-# Central-deploy counterpart of plugin-release.yml. It resolves the one ready release pull request
-# and pins its commit, runs the plugin's checks on it, builds the production ZIP once, verifies it
-# with Plugin Check and E2E, and creates the GitHub release. It stops there: the central release
-# workflow deploys that archive, merges the release pull request and closes the milestone. The
-# caller keeps the workflow_dispatch input, runs from trunk and holds the concurrency group. It
-# forwards no secret but PRIVATE_PLUGINS_TOKEN; don't use `secrets: inherit`. Its jobs repeat
-# plugin-release.yml's up to the GitHub release: until that workflow is removed, apply changes to
-# both, except the private plugins token.
+# Woo's implementation of the "Build and tag: ci-release.yml" step of Automattic/release-central's
+# release contract, and the central-deploy counterpart of plugin-release.yml. Central checks what
+# this run hands over (the release-candidate artifact name, the `Release (<commit> <sha256>)` job
+# and the GitHub release), never that this workflow ran: change those outputs only with the
+# contract. It resolves the one ready release pull request and pins its commit, runs the plugin's
+# checks on it, builds the production ZIP once, verifies it with Plugin Check and E2E, and creates
+# the GitHub release. It stops there: the central release workflow deploys that archive, merges the
+# release pull request and closes the milestone. The caller keeps the workflow_dispatch input, runs
+# from trunk and holds the concurrency group. It forwards no secret but PRIVATE_PLUGINS_TOKEN; don't
+# use `secrets: inherit`. Its jobs repeat plugin-release.yml's up to the GitHub release: until that
+# workflow is removed, apply changes to both, except the private plugins token.
 #
 # PRIVATE_PLUGINS_TOKEN is a one-hour read token for the private plugins that the central private
 # plugins token workflow writes to the plugin's trunk-only `release` environment before this run.
 # The caller passes it by name, though it exists only in that environment: GitHub gives its value to
-# the jobs here that name `release`, E2E and the final job that revokes it.
+# the jobs here that name `release`, E2E and the final job that revokes it. That environment must
+# have no required reviewers, wait timer or custom protection rules; central refuses to write the
+# token if it does.
 #
 #   publish:
 #     name: Publish

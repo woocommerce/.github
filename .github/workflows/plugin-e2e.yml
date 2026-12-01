@@ -15,11 +15,17 @@ name: Acceptance tests with Docker
 #       sha256: ${{ needs.build.outputs.sha256 }}
 #     secrets:
 #       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
+#
+# Release runs set release-environment and pass PRIVATE_PLUGINS_TOKEN instead of ORG_DOWNLOADS.
 
 on:
   workflow_call:
     secrets:
       ORG_DOWNLOADS:
+        required: false
+      # A one-hour token for the private plugins, from the plugin's trunk-only `release`
+      # environment. Read only with release-environment.
+      PRIVATE_PLUGINS_TOKEN:
         required: false
     inputs:
       # Optional normalized config.woo from github.sha, provided by the PR CI planner.
@@ -52,6 +58,12 @@ on:
       trusted-plugins:
         type: boolean
         default: false
+      # Release runs: name the plugin's `release` environment when downloading private plugins,
+      # and download them with its PRIVATE_PLUGINS_TOKEN instead of ORG_DOWNLOADS. Needs
+      # trusted-plugins.
+      release-environment:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -78,6 +90,8 @@ jobs:
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.timeoutMinutes }}
+    # Only a job that names the environment gets its secret, and only on a branch its rule allows.
+    environment: ${{ inputs.release-environment && inputs.trusted-plugins && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins && 'release' || '' }}
 
     strategy:
       fail-fast: false
@@ -93,6 +107,25 @@ jobs:
       TEST_MODE: ${{ matrix.test_mode }}
 
     steps:
+
+      # Fail here, before any plugin code runs, rather than leave a missing, expired or revoked
+      # token to the plugin's hook.
+      - name: Check the private plugins token
+        if: ${{ inputs.release-environment && env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins }}
+        timeout-minutes: 2
+        env:
+          TOKEN: ${{ secrets.PRIVATE_PLUGINS_TOKEN }}
+        run: |
+          if [[ -z "$TOKEN" ]]; then
+            echo "::error::The release environment has no PRIVATE_PLUGINS_TOKEN. Check that .github/a8c-apps.json lists the private plugins, then press the private plugins token task in Releases V2 and Build and tag again within the hour."
+            exit 1
+          fi
+          for _ in 1 2 3; do
+            GH_TOKEN="$TOKEN" timeout 30 gh api installation/repositories --silent && exit 0
+            sleep 5
+          done
+          echo "::error::Could not use PRIVATE_PLUGINS_TOKEN (see the errors above). If it expired or was revoked, press the private plugins token task in Releases V2 and Build and tag again within the hour."
+          exit 1
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -124,9 +157,10 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # Keep ORG_DOWNLOADS out of the dependency install step: install scripts must not see it.
+      # Release runs pass their PRIVATE_PLUGINS_TOKEN in it, and never fall back to ORG_DOWNLOADS.
       - name: Setup Environment
         env:
-          ORG_DOWNLOADS: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins && secrets.ORG_DOWNLOADS || '' }}
+          ORG_DOWNLOADS: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins && (inputs.release-environment && secrets.PRIVATE_PLUGINS_TOKEN || !inputs.release-environment && secrets.ORG_DOWNLOADS) || '' }}
           E2E_PLUGIN_ZIP: ${{ steps.candidate.outputs.zip }}
         # With no ZIP path, `prepare` builds a ZIP from source; require the verified one instead.
         run: |

@@ -55,6 +55,41 @@ for php_version in '' 8.2; do
     env -u E2E_PHP_VERSION PHP_VERSION="$php_version" EXPECTED_PHP="$php_version" E2E_PLUGIN_ZIP="$fixture/candidate.zip" bash -e prepare-e2e.sh
 done
 
+# Run the artifact-expiry step against an API response that is briefly unavailable.
+awk '
+    /^      - name: Get the download expiry date$/ { step = 1; next }
+    step && /^      - name: / { exit }
+    step && /^        run: \|$/ { run = 1; next }
+    run && /^          / { print substr($0, 11) }
+' "$shared_root/.github/workflows/plugin-test-the-build.yml" > get-download-expiry.sh
+test -s get-download-expiry.sh
+mkdir -p fake-bin
+cat > fake-bin/gh <<'BASH'
+#!/usr/bin/env bash
+count=0
+if [[ -f $GH_CALLS ]]; then
+    read -r count < "$GH_CALLS"
+fi
+count=$((count + 1))
+printf '%s\n' "$count" > "$GH_CALLS"
+if ((count < 3)); then
+    exit 1
+fi
+printf '%s\n' '2026-12-31'
+BASH
+cat > fake-bin/sleep <<'BASH'
+#!/usr/bin/env bash
+exit 0
+BASH
+chmod +x fake-bin/gh fake-bin/sleep
+export GH_CALLS="$fixture/gh-calls"
+export GITHUB_OUTPUT="$fixture/expiry-output"
+export GITHUB_REPOSITORY='woocommerce/example'
+export ARTIFACT_ID=123
+PATH="$fixture/fake-bin:$PATH" bash -e get-download-expiry.sh
+grep -qFx '3' "$GH_CALLS"
+grep -qFx 'date=2026-12-31' "$GITHUB_OUTPUT"
+
 printf '<?php\n/** @version x.x.x */\nfinal class Updated {}\n' > 'Updated class.php'
 printf '<?php\nenum Missing {}\n' > 'Missing version.php'
 GITHUB_ACTIONS=false bash "$version_check" 'Updated class.php'

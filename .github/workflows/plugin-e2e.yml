@@ -117,7 +117,7 @@ jobs:
           TOKEN: ${{ secrets.PRIVATE_PLUGINS_TOKEN }}
         run: |
           if [[ -z "$TOKEN" ]]; then
-            echo "::error::The release environment has no PRIVATE_PLUGINS_TOKEN. Check that .github/a8c-release.json lists the private plugins, then press the private plugins token task in Releases V2 and Build and tag again within the hour."
+            echo "::error::The release environment has no PRIVATE_PLUGINS_TOKEN. Check that .github/a8c-apps.json lists the private plugins, then press the private plugins token task in Releases V2 and Build and tag again within the hour."
             exit 1
           fi
           for _ in 1 2 3; do

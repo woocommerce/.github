@@ -103,8 +103,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ steps.download.outputs.artifact-id }}
         run: |
-          date=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq '.expires_at | split("T")[0]')
-          echo "date=$date" >> "$GITHUB_OUTPUT"
+          for attempt in {1..5}; do
+            if date=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq '.expires_at | split("T")[0]'); then
+              echo "date=$date" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if ((attempt < 5)); then
+              sleep "$attempt"
+            fi
+          done
+          echo "::error::Failed to read the uploaded artifact's expiry date."
+          exit 1
 
       - name: Package the browser preview
         if: inputs.playground-files != ''

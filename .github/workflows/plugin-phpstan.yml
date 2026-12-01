@@ -1,7 +1,8 @@
 name: PHPStan
 
 # `composer phpstan`, after installing the integration stubs in tools/php-stubs when the plugin
-# has them. ORG_DOWNLOADS reads the private stubs; fork pull requests have no access to it.
+# has them. ORG_DOWNLOADS reads the private stubs, and is handed to Composer only when
+# tools/php-stubs/composer.json lists woocommerce/all-plugins. Fork pull requests have no access to it.
 #
 #   phpstan:
 #     uses: woocommerce/.github/.github/workflows/plugin-phpstan.yml@<commit SHA>
@@ -32,10 +33,20 @@ jobs:
           php-version: '8.4'
           composer-cache: true
       # Plugins without tools/php-stubs have no integration stubs to install.
+      # Only stubs that list the private woocommerce/all-plugins repository get the token.
+      - name: Check whether the stubs need the private repository
+        id: stubs
+        if: hashFiles('tools/php-stubs/composer.json') != ''
+        run: |
+          if jq -e '[.repositories // [] | .[] | .url? // empty | strings
+              | test("github\\.com[:/]woocommerce/all-plugins(\\.git)?/?$")] | any' \
+              tools/php-stubs/composer.json > /dev/null; then
+            echo 'private=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Install integration stubs
         if: hashFiles('tools/php-stubs/composer.json') != ''
         env:
-          ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
+          ORG_DOWNLOADS: ${{ steps.stubs.outputs.private == 'true' && secrets.ORG_DOWNLOADS || '' }}
           # Outside the cached directory: the private stubs archive must never reach actions/cache.
           COMPOSER_CACHE_DIR: ${{ runner.temp }}/php-stubs-cache
         run: |

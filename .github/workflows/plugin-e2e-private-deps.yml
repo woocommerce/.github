@@ -1,0 +1,204 @@
+name: Acceptance tests with Docker
+
+# plugin-e2e.yml with the private plugins taken from the private dependencies broker's artifact
+# instead of ORG_DOWNLOADS. bin/e2e.sh prepare gets WOO_PRIVATE_DEPENDENCIES_DIR, the artifact's
+# folder, so the plugin's bin/hooks/e2e-prepare.sh unzips them from there, for example
+# "$WOO_PRIVATE_DEPENDENCIES_DIR/woocommerce/<slug>/releases/latest/<slug>.zip", instead of
+# downloading them. https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
+#
+#   e2e-tests:
+#     needs: [build, deps]
+#     permissions:
+#       contents: read
+#       actions: read
+#     uses: woocommerce/.github/.github/workflows/plugin-e2e-private-deps.yml@<commit SHA>
+#     with:
+#       artifact-id: ${{ needs.build.outputs.artifact-id }}
+#       source-sha: ${{ needs.build.outputs.source-sha }}
+#       sha256: ${{ needs.build.outputs.sha256 }}
+#       private-dependencies-artifact: ${{ needs.deps.outputs.artifact-name }}
+
+on:
+  workflow_call:
+    inputs:
+      # Optional normalized config.woo from github.sha, provided by the PR CI planner.
+      event-config:
+        type: string
+        default: ''
+      checkout-ref:
+        type: string
+      artifact-id:
+        type: string
+        required: true
+      source-sha:
+        type: string
+        required: true
+      sha256:
+        type: string
+        required: true
+      # Empty keeps the .wp-env.test.json versions; `latest`, `nightly` or a release tag otherwise.
+      wc-version:
+        type: string
+        default: ''
+      wp-version:
+        type: string
+        default: ''
+      php-version:
+        type: string
+        default: ''
+      # Integration plugins (config.woo.e2e.privatePlugins) run only for trusted callers;
+      # specs tagged @integration are skipped otherwise.
+      trusted-plugins:
+        type: boolean
+        default: false
+      # The `artifact-name` output of the broker's deps job, for config.woo.e2e.privatePlugins.
+      private-dependencies-artifact:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  config:
+    name: Read plugin metadata
+    if: inputs.event-config == '' || inputs.checkout-ref != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      json: ${{ steps.config.outputs.json }}
+    steps:
+      - name: Read config.woo
+        id: config
+        uses: $/actions/read-plugin-config
+        with:
+          ref: ${{ inputs.checkout-ref }}
+
+  e2e-tests:
+    name: Acceptance${{ matrix.test_mode != '' && format(' ({0})', matrix.test_mode) || '' }}
+    needs: config
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.timeoutMinutes }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # config.woo.e2e.projects: Playwright projects, one job each ("" runs every project in one job).
+        test_mode: ${{ fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.projects }}
+
+    env:
+      WP_VERSION: ${{ inputs.wp-version }}
+      WC_VERSION: ${{ inputs.wc-version }}
+      PHP_VERSION: ${{ inputs.php-version }}
+      RUN_INTEGRATION_TESTS: ${{ (inputs.trusted-plugins || !fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins) && '1' || '0' }}
+      TEST_MODE: ${{ matrix.test_mode }}
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.checkout-ref }}
+          persist-credentials: false
+
+      - name: Set up Node.js and the pnpm store cache
+        uses: $/actions/setup-plugin-env
+        with:
+          node: true
+          node-cache: ${{ inputs.checkout-ref == '' }}
+
+      - name: Read the checked-out commit
+        id: head
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the production ZIP
+        id: candidate
+        uses: $/actions/verify-candidate-zip
+        with:
+          artifact-id: ${{ inputs.artifact-id }}
+          source-sha: ${{ inputs.source-sha }}
+          expected-source-sha: ${{ steps.head.outputs.sha }}
+          sha256: ${{ inputs.sha256 }}
+          zip-name: ${{ fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).slug }}.zip
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      # After the dependency install, as plugin-e2e.yml keeps ORG_DOWNLOADS from install scripts.
+      - name: Download the private dependencies
+        if: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins && inputs.private-dependencies-artifact != '' }}
+        id: deps
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.private-dependencies-artifact }}
+          path: ${{ runner.temp }}/private-dependencies
+
+      - name: Setup Environment
+        env:
+          WOO_PRIVATE_DEPENDENCIES_DIR: ${{ steps.deps.outcome == 'success' && format('{0}/private-dependencies', runner.temp) || '' }}
+          E2E_PLUGIN_ZIP: ${{ steps.candidate.outputs.zip }}
+        # With no ZIP path, `prepare` builds a ZIP from source; require the verified one instead.
+        run: |
+          [[ -n "$E2E_PLUGIN_ZIP" && -f "$E2E_PLUGIN_ZIP" ]] || { echo "::error::verify-candidate-zip returned no ZIP."; exit 1; }
+          # Older runners read PHP_VERSION. Newer runners need an explicit, nonempty E2E override.
+          if [[ -n "$PHP_VERSION" ]]; then
+            export E2E_PHP_VERSION="$PHP_VERSION"
+          fi
+          bash ./bin/e2e.sh prepare
+
+      - name: Run wp-env start
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
+        with:
+          timeout_minutes: 5
+          max_attempts: 3
+          command: bash ./bin/e2e.sh start
+
+      - name: Seed the tests site
+        run: pnpm run env:test:e2e:seed
+
+      - name: Report installed versions
+        shell: bash
+        run: |
+          if versions=$(pnpm --silent run wp-env:e2e run cli wp eval 'printf("wp-env versions: WordPress %s, WooCommerce %s, PHP %s%s", $GLOBALS["wp_version"], defined("WC_VERSION") ? WC_VERSION : "unavailable", PHP_VERSION, PHP_EOL);' | grep -m1 -E '^wp-env versions: WordPress [0-9][A-Za-z0-9.+-]*, WooCommerce ([0-9][A-Za-z0-9.+-]*|unavailable), PHP [0-9][A-Za-z0-9.+-]*$'); then
+            printf '%s\n' "${versions#wp-env versions: }" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'Installed versions were unavailable.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{ print $2 }')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        if: inputs.checkout-ref == '' && github.event_name != 'pull_request'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
+
+      - name: Restore Playwright browsers
+        if: inputs.checkout-ref == '' && github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium
+        run: pnpm run test:e2e:install --with-deps
+
+      - name: Run acceptance tests
+        id: acceptance
+        run: pnpm run test:e2e ${TEST_MODE:+--project "$TEST_MODE"}
+
+      - name: Upload test artifacts
+        if: ${{ !cancelled() && steps.acceptance.outcome != 'skipped' && steps.acceptance.outcome != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: acceptance-test-artifacts-${{ strategy.job-index }}
+          # Keep the Playwright login state (storageState files) out of the artifact.
+          path: |
+            tests/e2e/test-results/
+            !tests/e2e/test-results/storage*
+            tests/_output/e2e-debug.log

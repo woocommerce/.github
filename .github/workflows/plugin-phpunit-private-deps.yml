@@ -151,17 +151,22 @@ jobs:
           echo "WOO_PRIVATE_PLUGINS_DIR=$plugins_dir" >> "$GITHUB_ENV"
           while IFS= read -r plugin; do
             slug=$(jq -er '.slug | select(test("^[a-z0-9]+(-[a-z0-9]+)*$"))' <<< "$plugin")
-            # The leg's release of this plugin: empty for the latest or a tag (config.woo.phpunit.legs[].plugins).
+            # The leg's release of this plugin: empty for the latest, a tag, or `<x.y.z` for the
+            # newest release older than x.y.z (config.woo.phpunit.legs[].plugins).
             version=$(jq -r --arg slug "$slug" '.pluginVersions[$slug] // ""' <<< "$LEG")
             source=$(jq -r .source <<< "$plugin")
             if [[ -n "$version" && "$source" != release ]]; then
               echo "::error::$slug: a leg can pin only release plugins."
               exit 1
             fi
-            # Resolving "the newest release older than x.y.z" needs to list releases, which the broker doesn't.
+            # The broker can't list releases, so pick the newest one older than x.y.z that the
+            # artifact holds: .github/a8c-apps.json lists it.
             if [[ "$version" == '<'* ]]; then
-              echo "::error::$slug: below-minimum needs the release list. Pin the tag in the leg and in .github/a8c-apps.json instead."
-              exit 1
+              minimum=${version#<}
+              version=$(find "$DEPS/woocommerce/$slug/releases" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null |
+                grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | { cat; echo "$minimum"; } | sort -V -u |
+                awk -v minimum="$minimum" '$0 == minimum { print previous; exit } { previous = $0 }')
+              [[ -n "$version" ]] || { echo "::error::$slug: no release older than $minimum in the private dependencies artifact. Add the newest one, { \"repo\": \"woocommerce/$slug\", \"release\": \"<tag>\", \"asset\": \"$slug.zip\" }, to .github/a8c-apps.json."; exit 1; }
             fi
             [[ -z "$version" || "$version" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] || { echo "::error::Invalid $slug release '$version'."; exit 1; }
             case $source in

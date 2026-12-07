@@ -8,9 +8,10 @@ name: Pull request CI
 # trigger, the concurrency group and the `Required checks` job that branch protection requires,
 # which passes only when this workflow succeeded.
 #
-# Like plugin-pr-ci.yml, except that the integration suite gets its private plugins from the private
-# dependencies broker instead of ORG_DOWNLOADS: config.woo.privatePlugins must be in the caller's
-# .github/a8c-apps.json. PHPStan and E2E still use ORG_DOWNLOADS.
+# Like plugin-pr-ci.yml, except that the integration suite and E2E get their private plugins from the
+# private dependencies broker instead of ORG_DOWNLOADS: they must be in the caller's
+# .github/a8c-apps.json, and bin/hooks/e2e-prepare.sh must read them from
+# WOO_PRIVATE_DEPENDENCIES_DIR (plugin-e2e-private-deps.yml). PHPStan still uses ORG_DOWNLOADS.
 # https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
 #
 #   ci:
@@ -35,7 +36,7 @@ on:
         type: string
         required: false
     secrets:
-      # PHPStan stubs and E2E downloads. Fork pull requests never receive it.
+      # PHPStan stubs. Fork pull requests never receive it.
       ORG_DOWNLOADS:
         required: false
       # Slack webhook for callers that set slack-channel.
@@ -178,12 +179,12 @@ jobs:
         wp-version: ${{ needs.config.outputs.WP_VERSION }}
         php-version: ${{ needs.config.outputs.PHP_VERSION }}
 
-    # The private plugins for the integration suite, from the broker. Same condition as
-    # integration-tests: fork pull requests get no OIDC token.
+    # The private plugins for the integration suite and E2E, from the broker, when either runs with
+    # them: same-repository pull requests only, since fork pull requests get no OIDC token.
     deps:
       name: Private dependencies
       needs: [changes, config]
-      if: ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && fromJSON(needs.config.outputs.json).capabilities.integration && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name == github.repository }}
+      if: ${{ github.event.pull_request.draft == false && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name == github.repository && ((needs.changes.outputs.php == 'true' && fromJSON(needs.config.outputs.json).capabilities.integration) || (needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && fromJSON(needs.config.outputs.json).e2e.privatePlugins)) }}
       permissions:
         id-token: write
       uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@3948c25df54cb8ca43d8e31f3a06b1ade4d74968 # trunk
@@ -204,11 +205,11 @@ jobs:
         trusted-plugins: true
         private-dependencies-artifact: ${{ needs.deps.outputs.artifact-name }}
 
-    # Deletes this run's private dependencies artifacts once the suite is done, whatever happened to
-    # it. Without it they expire after one day. Not part of the results below.
+    # Deletes this run's private dependencies artifacts once the suites are done, whatever happened
+    # to them. Without it they expire after one day. Not part of the results below.
     deps-cleanup:
       name: Delete private dependencies
-      needs: [deps, integration-tests]
+      needs: [deps, integration-tests, e2e-tests]
       if: ${{ always() && needs.deps.result != 'skipped' }}
       runs-on: ubuntu-latest
       timeout-minutes: 5
@@ -232,15 +233,16 @@ jobs:
       if: ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' }}
       uses: ./.github/workflows/plugin-build-zip.yml
 
-    # Like integration-tests above for config.woo.pullRequests.privatePlugins.
+    # Like integration-tests above for config.woo.pullRequests.privatePlugins. Runs whether deps ran
+    # or was skipped (no private plugins needed), but not when it failed.
     e2e-tests:
       name: E2E tests
-      needs: [changes, config, build_project]
-      if: ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && (!fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository) }}
+      needs: [changes, config, build_project, deps]
+      if: ${{ !cancelled() && needs.changes.result == 'success' && needs.config.result == 'success' && needs.build_project.result == 'success' && (needs.deps.result == 'success' || needs.deps.result == 'skipped') && github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && (!fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository) }}
       permissions:
         contents: read
         actions: read
-      uses: ./.github/workflows/plugin-e2e.yml
+      uses: ./.github/workflows/plugin-e2e-private-deps.yml
       with:
         event-config: ${{ needs.config.outputs.json }}
         artifact-id: ${{ needs.build_project.outputs.artifact-id }}
@@ -250,8 +252,7 @@ jobs:
         wp-version: ${{ needs.config.outputs.WP_VERSION }}
         php-version: ${{ needs.config.outputs.PHP_VERSION }}
         trusted-plugins: ${{ fromJSON(needs.config.outputs.json).pullRequests.privatePlugins }}
-      secrets:
-        ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
+        private-dependencies-artifact: ${{ needs.deps.outputs.artifact-name }}
 
     # The verdict behind the caller's `Required checks`. It fails when any
     # applicable check failed, was cancelled, is missing or was skipped

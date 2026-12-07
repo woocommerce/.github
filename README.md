@@ -15,7 +15,13 @@ Plugin repositories keep the event triggers, required checks, and repository set
 | `request-external-review.yml` | Pull request target | `plugin-request-external-review.yml` |
 | `test-the-build.yml` | Pull request, including drafts | `plugin-test-the-build.yml` |
 
-`plugin-pr-ci-private-deps.yml` is `plugin-pr-ci.yml` with the integration suite's private plugins taken from the [private dependencies broker](https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md) instead of `ORG_DOWNLOADS`, through `plugin-phpunit-private-deps.yml`. To use it, list each release and all-plugins plugin in `config.woo.privatePlugins` in `.github/a8c-apps.json`: a release entry for `latest`, or the tag a leg pins, with the asset `<slug>.zip`. Get the grants and the broker's app, and grant the `ci` job `id-token: write` and `actions: write`. Legs that pin `below-minimum` don't work with it. PHPStan and E2E still take `ORG_DOWNLOADS`.
+`plugin-pr-ci-private-deps.yml` is `plugin-pr-ci.yml` with the integration suite's and E2E's private plugins taken from the [private dependencies broker](https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md) instead of `ORG_DOWNLOADS`, through `plugin-phpunit-private-deps.yml` and `plugin-e2e-private-deps.yml`. To use it:
+
+- List each release and all-plugins plugin in `.github/a8c-apps.json`: a release entry for `latest`, or the tag a leg pins, with the asset `<slug>.zip`. For a `below-minimum` leg, list the newest release below the minimum: the workflow picks the newest one listed.
+- Make `bin/hooks/e2e-prepare.sh` unzip its plugins from `$WOO_PRIVATE_DEPENDENCIES_DIR` (for example `woocommerce/<slug>/releases/latest/<slug>.zip`) when it's set, instead of downloading them.
+- Get the grants and the broker's app, and grant the `ci` job `id-token: write` and `actions: write`.
+
+PHPStan still takes `ORG_DOWNLOADS`.
 
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 

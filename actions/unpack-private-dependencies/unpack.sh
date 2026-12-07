@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Unpacks private plugins from the broker's artifact ($DEPS). See action.yml.
+# Unpacks private plugins from the broker's cache ($DEPS). See action.yml.
 set -euo pipefail
 
 plugins_dir="$RUNNER_TEMP/plugins"
@@ -12,7 +12,7 @@ mkdir -p "$plugins_dir" "$zips_dir"
 
 slug_re='^[a-z0-9]+(-[a-z0-9]+)*$'
 
-# The newest release older than $2 among those the artifact holds for woocommerce/$1: the broker
+# The newest release older than $2 among those the cache holds for woocommerce/$1: the broker
 # can't list releases, so .github/a8c-apps.json lists the one a below-minimum leg needs.
 below() {
 	find "$DEPS/woocommerce/$1/releases" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null |
@@ -39,8 +39,8 @@ unpack() {
 }
 
 if [[ -z "$PLUGINS" ]]; then
-	# E2E: every plugin in the artifact. A release asset counts when it's named after its repo.
-	[[ -n "$DEPS" ]] || { echo "::error::No private dependencies artifact to unpack."; exit 1; }
+	# E2E: every plugin in the cache. A release asset counts when it's named after its repo.
+	[[ -n "$DEPS" ]] || { echo "::error::No private dependencies cache to unpack."; exit 1; }
 	shopt -s nullglob
 	for zip in "$DEPS"/*/all-plugins/*.zip; do
 		unpack "$(basename "$zip" .zip)" "$zip"
@@ -54,7 +54,7 @@ if [[ -z "$PLUGINS" ]]; then
 		elif [[ ${#zips[@]} -eq 1 ]]; then
 			zip=${zips[0]}
 		else
-			echo "::error::The artifact has several releases of $slug. Add its latest release to .github/a8c-apps.json, so E2E knows which one to use."
+			echo "::error::The cache has several releases of $slug. Add its latest release to .github/a8c-apps.json, so E2E knows which one to use."
 			exit 1
 		fi
 		unpack "$slug" "$zip"
@@ -73,7 +73,7 @@ while IFS= read -r plugin; do
 	if [[ "$version" == '<'* ]]; then
 		minimum=${version#<}
 		version=$(below "$slug" "$minimum")
-		[[ -n "$version" ]] || { echo "::error::$slug: no release older than $minimum in the private dependencies artifact. Add the newest one to .github/a8c-apps.json: { \"repo\": \"woocommerce/$slug\", \"release\": \"<tag>\", \"asset\": \"$slug.zip\" }."; exit 1; }
+		[[ -n "$version" ]] || { echo "::error::$slug: no release older than $minimum in the private dependencies cache. Add the newest one to .github/a8c-apps.json: { \"repo\": \"woocommerce/$slug\", \"release\": \"<tag>\", \"asset\": \"$slug.zip\" }."; exit 1; }
 	fi
 	[[ -z "$version" || "$version" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] || { echo "::error::Invalid $slug release '$version'."; exit 1; }
 	case $source in
@@ -97,7 +97,7 @@ while IFS= read -r plugin; do
 			;;
 	esac
 	if [[ -z "$DEPS" && -n "$entry" ]] || [[ ! -f "$src" ]]; then
-		echo "::error::$slug isn't in the private dependencies artifact. Pass the deps job's artifact, and add $entry to .github/a8c-apps.json (with its repoId)."
+		echo "::error::$slug isn't in the private dependencies cache. Pass the deps job's cache key, and add $entry to .github/a8c-apps.json (with its repoId)."
 		exit 1
 	fi
 	unpack "$slug" "$src"

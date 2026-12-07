@@ -1,8 +1,8 @@
 name: PHP Unit Tests
 
-# plugin-phpunit.yml with the private plugins taken from the private dependencies broker's artifact
+# plugin-phpunit.yml with the private plugins taken from the private dependencies broker's cache
 # instead of downloaded with ORG_DOWNLOADS. The caller runs the broker's `deps` job and passes its
-# artifact name; every release and all-plugins plugin in config.woo.privatePlugins must be in the
+# cache key; every release and all-plugins plugin in config.woo.privatePlugins must be in the
 # caller's .github/a8c-apps.json:
 # https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
 #
@@ -12,7 +12,7 @@ name: PHP Unit Tests
 #     with:
 #       suite: integration
 #       trusted-plugins: true
-#       private-dependencies-artifact: ${{ needs.deps.outputs.artifact-name }}
+#       private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
 
 on:
   workflow_call:
@@ -38,9 +38,9 @@ on:
       trusted-plugins:
         type: boolean
         default: false
-      # The `artifact-name` output of the broker's deps job. Needed when trusted-plugins is set
+      # The `cache-key` output of the broker's deps job. Needed when trusted-plugins is set
       # and config.woo.privatePlugins has release or all-plugins plugins.
-      private-dependencies-artifact:
+      private-dependencies-cache-key:
         type: string
         default: ''
       # Cron CI: also run the legs with `"scheduledOnly": true`.
@@ -136,7 +136,7 @@ jobs:
         if: ${{ inputs.trusted-plugins && toJSON(fromJSON(needs.config.outputs.json).privatePlugins) != '[]' }}
         uses: $/actions/unpack-private-dependencies
         with:
-          artifact: ${{ inputs.private-dependencies-artifact }}
+          cache-key: ${{ inputs.private-dependencies-cache-key }}
           suite: ${{ inputs.suite }}
           plugins: ${{ toJSON(fromJSON(needs.config.outputs.json).privatePlugins) }}
           versions: ${{ toJSON(matrix.pluginVersions) }}

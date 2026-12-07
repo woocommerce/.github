@@ -18,7 +18,7 @@ Plugin repositories keep the event triggers, required checks, and repository set
 `plugin-pr-ci-private-deps.yml` is `plugin-pr-ci.yml` with the integration suite's and E2E's private plugins taken from the [private dependencies broker](https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md) instead of `ORG_DOWNLOADS`, through `plugin-phpunit-private-deps.yml` and `plugin-e2e-private-deps.yml`. To use it:
 
 - List each release and all-plugins plugin in `.github/a8c-apps.json`: a release entry for `latest`, or the tag a leg pins, with the asset `<slug>.zip`. For a `below-minimum` leg, list the newest release below the minimum: the workflow picks the newest one listed.
-- With `config.woo.e2e.privatePlugins`, every plugin in the artifact is unpacked before `bin/e2e.sh prepare`. Make `bin/hooks/e2e-prepare.sh` take them from `$WOO_PRIVATE_PLUGINS_DIR/<slug>/` or `$WOO_PRIVATE_PLUGIN_ZIPS_DIR/<slug>.zip` when they're set, instead of downloading them.
+- With `config.woo.e2e.privatePlugins`, every plugin in the cache is unpacked before `bin/e2e.sh prepare`. Make `bin/hooks/e2e-prepare.sh` take them from `$WOO_PRIVATE_PLUGINS_DIR/<slug>/` or `$WOO_PRIVATE_PLUGIN_ZIPS_DIR/<slug>.zip` when they're set, instead of downloading them.
 - Get the grants and the broker's app, and grant the `ci` job `id-token: write` and `actions: write`.
 
 PHPStan still takes `ORG_DOWNLOADS`.

@@ -1,7 +1,7 @@
 name: Acceptance tests with Docker
 
-# plugin-e2e.yml with the private plugins taken from the private dependencies broker's artifact
-# instead of ORG_DOWNLOADS. With config.woo.e2e.privatePlugins, every plugin in the artifact is
+# plugin-e2e.yml with the private plugins taken from the private dependencies broker's cache
+# instead of ORG_DOWNLOADS. With config.woo.e2e.privatePlugins, every plugin in the cache is
 # unpacked before bin/e2e.sh prepare, which gets WOO_PRIVATE_PLUGIN_ZIPS_DIR (<slug>.zip) and
 # WOO_PRIVATE_PLUGINS_DIR (<slug>/). The plugin's bin/hooks/e2e-prepare.sh takes them from there
 # instead of downloading them. https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
@@ -16,7 +16,7 @@ name: Acceptance tests with Docker
 #       artifact-id: ${{ needs.build.outputs.artifact-id }}
 #       source-sha: ${{ needs.build.outputs.source-sha }}
 #       sha256: ${{ needs.build.outputs.sha256 }}
-#       private-dependencies-artifact: ${{ needs.deps.outputs.artifact-name }}
+#       private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
 
 on:
   workflow_call:
@@ -51,8 +51,8 @@ on:
       trusted-plugins:
         type: boolean
         default: false
-      # The `artifact-name` output of the broker's deps job, for config.woo.e2e.privatePlugins.
-      private-dependencies-artifact:
+      # The `cache-key` output of the broker's deps job, for config.woo.e2e.privatePlugins.
+      private-dependencies-cache-key:
         type: string
         default: ''
 
@@ -131,7 +131,7 @@ jobs:
         if: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins }}
         uses: $/actions/unpack-private-dependencies
         with:
-          artifact: ${{ inputs.private-dependencies-artifact }}
+          cache-key: ${{ inputs.private-dependencies-cache-key }}
 
       - name: Setup Environment
         env:

@@ -206,7 +206,8 @@ jobs:
         private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
 
     # Deletes this run's private dependencies cache once the suites are done, whatever happened to
-    # them. Without it the cache stays until GitHub evicts it. Not part of the results below.
+    # them, and any that earlier runs left behind. Without it a cache stays until GitHub evicts it.
+    # Fails when this run's cache can't be deleted, so a leftover shows. Not part of the results below.
     deps-cleanup:
       name: Delete private dependencies
       needs: [deps, integration-tests, e2e-tests]
@@ -221,8 +222,13 @@ jobs:
             GH_TOKEN: ${{ github.token }}
             KEY: ${{ needs.deps.outputs.cache-key }}
           run: |
-            gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" ||
-              echo "::warning::Couldn't delete the cache $KEY. Delete it under Actions > Caches."
+            # Older than 6 hours: longer than any run needs its cache.
+            gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
+              --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
+              while read -r old; do
+                gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
+              done
+            gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY"
 
     build_project:
       name: Package
@@ -281,7 +287,8 @@ jobs:
             "e2e-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.e2e && (!fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository) }}
           }
         # Checks that need private plugins (config.woo.pullRequests.privatePlugins) and are skipped
-        # for fork pull requests; reviewers run them from a branch in this repository.
+        # for fork pull requests. Once the whole diff is reviewed, a reviewer can run them from a
+        # branch in this repository, where the code gets the private plugins.
         CI_FORK_SKIPPED: >-
           {
             "integration-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.integration && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name != github.repository }},
@@ -303,7 +310,7 @@ jobs:
             }
             for (const [job, skipped] of Object.entries(JSON.parse(process.env.CI_FORK_SKIPPED))) {
               if (skipped) {
-                console.log(`::warning title=Skipped for fork PR::${job} needs private plugin downloads, which fork PRs cannot access. Run it from a branch in this repository before merging.`);
+                console.log(`::warning title=Skipped for fork PR::${job} needs private plugin downloads, which fork PRs cannot access. To run it, push the PR to a branch in this repository, but only after reviewing the whole diff: that run gives the PR's code the private plugins.`);
               }
             }
             if (process.env.CI_DRAFT === 'true') {

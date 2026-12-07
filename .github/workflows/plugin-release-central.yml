@@ -190,7 +190,7 @@ jobs:
         needs: check-versions
         permissions:
           id-token: write
-        uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@36530b3316d149e28677e69821725b4cf469f54f # update/private-dependencies-cache
+        uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@7ef9b5e99a46f96784f3635906333ab501100924 # trunk
 
     # Runs whether deps ran or was skipped (no private plugins needed), but not when it failed.
     e2e-tests:

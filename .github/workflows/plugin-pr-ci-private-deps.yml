@@ -11,7 +11,8 @@ name: Pull request CI
 # Like plugin-pr-ci.yml, except that the integration suite and E2E get their private plugins from the
 # private dependencies broker instead of ORG_DOWNLOADS: they must be in the caller's
 # .github/a8c-apps.json, and bin/hooks/e2e-prepare.sh must take them from WOO_PRIVATE_PLUGINS_DIR
-# or WOO_PRIVATE_PLUGIN_ZIPS_DIR (plugin-e2e-private-deps.yml). PHPStan still uses ORG_DOWNLOADS.
+# or WOO_PRIVATE_PLUGIN_ZIPS_DIR (plugin-e2e-private-deps.yml). PHPStan gets the private stubs the same
+# way (plugin-phpstan-private-deps.yml).
 # https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
 #
 #   ci:
@@ -25,7 +26,6 @@ name: Pull request CI
 #     with:
 #       slack-channel: '#team-ci'
 #     secrets:
-#       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 #       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
 
 on:
@@ -36,9 +36,6 @@ on:
         type: string
         required: false
     secrets:
-      # PHPStan stubs. Fork pull requests never receive it.
-      ORG_DOWNLOADS:
-        required: false
       # Slack webhook for callers that set slack-channel.
       SLACK_WEBHOOK_URL:
         required: false
@@ -120,11 +117,11 @@ jobs:
 
     phpstan:
       name: PHPStan
-      needs: changes
-      if: ${{ needs.changes.outputs.php == 'true' }}
-      uses: ./.github/workflows/plugin-phpstan.yml
-      secrets:
-        ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
+      needs: [changes, deps]
+      if: ${{ !cancelled() && needs.changes.outputs.php == 'true' && (needs.deps.result == 'success' || needs.deps.result == 'skipped') }}
+      uses: ./.github/workflows/plugin-phpstan-private-deps.yml
+      with:
+        private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
 
     js-lint:
       name: JS Linting
@@ -184,7 +181,7 @@ jobs:
     deps:
       name: Private dependencies
       needs: [changes, config]
-      if: ${{ github.event.pull_request.draft == false && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name == github.repository && ((needs.changes.outputs.php == 'true' && fromJSON(needs.config.outputs.json).capabilities.integration) || (needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && fromJSON(needs.config.outputs.json).e2e.privatePlugins)) }}
+      if: ${{ github.event.pull_request.head.repo.full_name == github.repository && (needs.changes.outputs.php == 'true' || (github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && fromJSON(needs.config.outputs.json).e2e.privatePlugins)) }}
       permissions:
         id-token: write
       uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@7ef9b5e99a46f96784f3635906333ab501100924 # trunk
@@ -210,7 +207,7 @@ jobs:
     # Fails when this run's cache can't be deleted, so a leftover shows. Not part of the results below.
     deps-cleanup:
       name: Delete private dependencies
-      needs: [deps, integration-tests, e2e-tests]
+      needs: [deps, phpstan, integration-tests, e2e-tests]
       if: ${{ always() && needs.deps.result != 'skipped' }}
       runs-on: ubuntu-latest
       timeout-minutes: 5

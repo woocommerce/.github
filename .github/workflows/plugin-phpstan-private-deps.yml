@@ -1,0 +1,66 @@
+name: PHPStan
+
+# `composer phpstan`, after installing the integration stubs in tools/php-stubs when the plugin has
+# them. Like plugin-phpstan.yml, except that the private stubs come from the private dependencies
+# broker instead of ORG_DOWNLOADS: the caller's deps job downloads the woocommerce/php-stubs-private
+# release asset php-stubs.zip, and tools/php-stubs/composer.json installs it from a `path`
+# repository at tools/php-stubs/package.
+# https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
+#
+#   phpstan:
+#     needs: deps
+#     uses: woocommerce/.github/.github/workflows/plugin-phpstan-private-deps.yml@<commit SHA>
+#     with:
+#       private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+on:
+  workflow_call:
+    inputs:
+      private-dependencies-cache-key:
+        description: The deps job's cache-key output. Empty when it was skipped (fork pull requests), so the private stubs aren't available.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  phpstan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up PHP and the Composer cache
+        uses: $/actions/setup-plugin-env
+        with:
+          php-version: '8.4'
+          composer-cache: true
+      - name: Restore the private dependencies
+        if: inputs.private-dependencies-cache-key != '' && hashFiles('tools/php-stubs/composer.json') != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ inputs.private-dependencies-cache-key }}
+          path: ${{ runner.temp }}/private-dependencies
+          fail-on-cache-miss: true
+      # Plugins without tools/php-stubs have no integration stubs to install.
+      - name: Install integration stubs
+        if: hashFiles('tools/php-stubs/composer.json') != ''
+        env:
+          STUBS_ZIP: ${{ runner.temp }}/private-dependencies/woocommerce/php-stubs-private/releases/latest/php-stubs.zip
+          # Outside the cached directory: the private stubs must never reach the Composer cache, which
+          # outlives this run.
+          COMPOSER_CACHE_DIR: ${{ runner.temp }}/php-stubs-cache
+        run: |
+          # Fork pull requests get no private dependencies, so Composer can't find the private stubs.
+          if [[ -f "$STUBS_ZIP" ]]; then
+            rm -rf tools/php-stubs/package
+            unzip -q "$STUBS_ZIP" -d tools/php-stubs/package < /dev/null
+          fi
+          composer install --prefer-dist --no-plugins --no-scripts --no-progress --no-interaction --working-dir=tools/php-stubs
+      - run: composer install --prefer-dist --no-progress --no-interaction
+      - name: Check stub pins against the declared minimums
+        if: hashFiles('tools/php-stubs/vendor/woocommerce/php-stubs/check-pins.php') != ''
+        run: php tools/php-stubs/vendor/woocommerce/php-stubs/check-pins.php
+      - run: composer phpstan

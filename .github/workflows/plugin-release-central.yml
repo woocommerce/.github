@@ -306,9 +306,10 @@ jobs:
               run: |
                 echo "Released \`${RELEASE_ARCHIVE}\` for ${RELEASE_VERSION} (SHA-256 \`${CANDIDATE_SHA256}\`). The central release workflow deploys it, merges the release PR and closes the milestone." >> "$GITHUB_STEP_SUMMARY"
 
-    # Deletes this run's private dependencies cache once E2E is done, whatever happened to it. Release
-    # runs are on trunk, and any branch's runs can restore a trunk cache until it's deleted. Best
-    # effort: a failure here must not fail the release, which central needs to be a successful run.
+    # Deletes this run's private dependencies cache once E2E is done, whatever happened to it, and any
+    # that earlier runs left behind. Release runs are on trunk, and any branch's runs can restore a
+    # trunk cache until it's deleted. Best effort: a failure here must not fail the release, which
+    # central needs to be a successful run, so it shows as an error annotation instead.
     deps-cleanup:
         if: ${{ always() && needs.deps.result != 'skipped' }}
         name: Delete private dependencies
@@ -326,5 +327,13 @@ jobs:
                 GH_TOKEN: ${{ github.token }}
                 KEY: ${{ needs.deps.outputs.cache-key }}
               run: |
-                gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" ||
-                  echo "::warning::Couldn't delete the cache $KEY. Delete it under Actions > Caches."
+                # Older than 6 hours: longer than any run needs its cache.
+                gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
+                  --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
+                  while read -r old; do
+                    gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
+                  done
+                gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" || {
+                  echo "::error::Couldn't delete the cache $KEY, which any branch's runs can restore. Delete it under Actions > Caches."
+                  exit 1
+                }

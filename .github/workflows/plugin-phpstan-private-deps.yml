@@ -2,7 +2,7 @@ name: PHPStan
 
 # `composer phpstan`, after installing the integration stubs in tools/php-stubs when the plugin has
 # them. Like plugin-phpstan.yml, except that the private stubs come from the private dependencies
-# broker instead of ORG_DOWNLOADS: the caller's deps job downloads the woocommerce/php-stubs-private
+# broker instead of ORG_DOWNLOADS: the caller's deps job downloads the woocommerce/all-plugins
 # release asset php-stubs.zip, and tools/php-stubs/composer.json installs it from a `path`
 # repository at tools/php-stubs/package.
 # https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
@@ -48,7 +48,7 @@ jobs:
       - name: Install integration stubs
         if: hashFiles('tools/php-stubs/composer.json') != ''
         env:
-          STUBS_ZIP: ${{ runner.temp }}/private-dependencies/woocommerce/php-stubs-private/releases/latest/php-stubs.zip
+          STUBS_ZIP: ${{ runner.temp }}/private-dependencies/woocommerce/all-plugins/releases/latest/php-stubs.zip
           # Outside the cached directory: the private stubs must never reach the Composer cache, which
           # outlives this run.
           COMPOSER_CACHE_DIR: ${{ runner.temp }}/php-stubs-cache

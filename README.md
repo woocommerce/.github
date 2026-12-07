@@ -19,7 +19,7 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 - List each release and all-plugins plugin in `.github/a8c-apps.json`: a release entry for `latest`, or the tag a leg pins, with the asset `<slug>.zip`. For a `below-minimum` leg, list the newest release below the minimum: the workflow picks the newest one listed.
 - With `config.woo.e2e.privatePlugins`, every plugin in the cache is unpacked before `bin/e2e.sh prepare`. Make `bin/hooks/e2e-prepare.sh` take them from `$WOO_PRIVATE_PLUGINS_DIR/<slug>/` or `$WOO_PRIVATE_PLUGIN_ZIPS_DIR/<slug>.zip` when they're set, instead of downloading them.
-- With private PHPStan stubs, list the `woocommerce/php-stubs-private` release `latest` with the asset `php-stubs.zip`. In `tools/php-stubs/composer.json`, replace the `all-plugins` `vcs` repository with a `path` repository at `package` (the workflow unzips the stubs there), and ignore `tools/php-stubs/package/`:
+- With private PHPStan stubs, list the `woocommerce/all-plugins` release `latest` with the asset `php-stubs.zip`; the broker grants it in its code, not in `all-plugins`. In `tools/php-stubs/composer.json`, replace the `all-plugins` `vcs` repository with a `path` repository at `package` (the workflow unzips the stubs there), and ignore `tools/php-stubs/package/`:
 
   ```json
   { "type": "path", "url": "package", "options": { "symlink": false, "versions": { "woocommerce/php-stubs": "dev-stubs" } } }

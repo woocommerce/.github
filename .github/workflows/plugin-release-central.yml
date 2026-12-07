@@ -8,30 +8,26 @@ name: Publish release (central deploy)
 # checks on it, builds the production ZIP once, verifies it with Plugin Check and E2E, and creates
 # the GitHub release. It stops there: the central release workflow deploys that archive, merges the
 # release pull request and closes the milestone. The caller keeps the workflow_dispatch input, runs
-# from trunk and holds the concurrency group. It forwards no secret but PRIVATE_PLUGINS_TOKEN; don't
-# use `secrets: inherit`. Its jobs repeat plugin-release.yml's up to the GitHub release: until that
-# workflow is removed, apply changes to both, except the private plugins token.
+# from trunk and holds the concurrency group. It forwards no secrets; don't use `secrets: inherit`.
+# Its jobs repeat plugin-release.yml's up to the GitHub release: until that workflow is removed,
+# apply changes to both, except the private plugins.
 #
-# PRIVATE_PLUGINS_TOKEN is a one-hour read token for the private plugins that the central private
-# plugins token workflow writes to the plugin's trunk-only `release` environment before this run.
-# The caller passes it by name, though it exists only in that environment: GitHub gives its value to
-# the jobs here that name `release`, E2E and the final job that revokes it. That environment must
-# have no required reviewers, wait timer or custom protection rules; central refuses to write the
-# token if it does.
+# E2E gets its private plugins (config.woo.e2e.privatePlugins) from the private dependencies broker,
+# which needs them in the plugin's .github/a8c-apps.json, and the caller's job needs `id-token: write`
+# and `actions: write`. https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
 #
 #   publish:
 #     name: Publish
 #     permissions:
-#       actions: read
+#       actions: write
 #       checks: read
 #       contents: write
+#       id-token: write
 #       pull-requests: read
 #       statuses: read
 #     uses: woocommerce/.github/.github/workflows/plugin-release-central.yml@<commit SHA>
 #     with:
 #       branch: ${{ inputs.branch }}
-#     secrets:
-#       PRIVATE_PLUGINS_TOKEN: ${{ secrets.PRIVATE_PLUGINS_TOKEN }}
 
 on:
   workflow_call:
@@ -40,10 +36,6 @@ on:
       branch:
         type: string
         required: true
-    secrets:
-      # Private plugin downloads for E2E, from the `release` environment.
-      PRIVATE_PLUGINS_TOKEN:
-        required: false
 
 permissions:
   contents: read
@@ -191,23 +183,31 @@ jobs:
           # PR head.
           artifact-name: release-candidate-${{ needs.check-versions.outputs.commit }}-${{ github.run_attempt }}
 
+    # E2E's private plugins, from the broker.
+    deps:
+        if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.e2e && fromJSON(needs.check-versions.outputs.config).e2e.privatePlugins }}
+        name: Private dependencies
+        needs: check-versions
+        permissions:
+          id-token: write
+        uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@3948c25df54cb8ca43d8e31f3a06b1ade4d74968 # trunk
+
+    # Runs whether deps ran or was skipped (no private plugins needed), but not when it failed.
     e2e-tests:
-        if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.e2e }}
+        if: ${{ !cancelled() && needs.check-versions.result == 'success' && needs.build_project.result == 'success' && (needs.deps.result == 'success' || needs.deps.result == 'skipped') && fromJSON(needs.check-versions.outputs.config).capabilities.e2e }}
         name: E2E tests
-        needs: [check-versions, build_project]
+        needs: [check-versions, build_project, deps]
         permissions:
           contents: read
           actions: read
-        uses: ./.github/workflows/plugin-e2e.yml
+        uses: ./.github/workflows/plugin-e2e-private-deps.yml
         with:
           artifact-id: ${{ needs.build_project.outputs.artifact-id }}
           source-sha: ${{ needs.build_project.outputs.source-sha }}
           sha256: ${{ needs.build_project.outputs.sha256 }}
           checkout-ref: ${{ needs.check-versions.outputs.commit }}
           trusted-plugins: true
-          release-environment: true
-        secrets:
-          PRIVATE_PLUGINS_TOKEN: ${{ secrets.PRIVATE_PLUGINS_TOKEN }}
+          private-dependencies-artifact: ${{ needs.deps.outputs.artifact-name }}
 
     check-release-archive:
         if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.pluginCheck }}
@@ -306,33 +306,28 @@ jobs:
               run: |
                 echo "Released \`${RELEASE_ARCHIVE}\` for ${RELEASE_VERSION} (SHA-256 \`${CANDIDATE_SHA256}\`). The central release workflow deploys it, merges the release PR and closes the milestone." >> "$GITHUB_STEP_SUMMARY"
 
-    # Revoke the private plugins token once the jobs that read it are done, whatever they did. Best
-    # effort: the token expires an hour after central wrote it, and a failure here must not fail the
-    # release, which central needs to be a successful run.
-    revoke-private-plugins-token:
-        if: ${{ always() }}
-        name: Revoke the private plugins token
-        needs: [ check-versions, e2e-tests, release ]
+    # Deletes this run's private dependencies artifacts once E2E is done, whatever happened to it.
+    # Without it they expire after one day. Best effort: a failure here must not fail the release,
+    # which central needs to be a successful run.
+    deps-cleanup:
+        if: ${{ always() && needs.deps.result != 'skipped' }}
+        name: Delete private dependencies
+        needs: [ deps, e2e-tests ]
         runs-on: ubuntu-latest
         timeout-minutes: 5
         continue-on-error: true
-        permissions: {}
-        # For its secret only: this job deploys nothing.
-        environment:
-          name: release
-          deployment: false
+        permissions:
+          actions: write
 
         steps:
 
-            - name: Revoke the private plugins token
-              timeout-minutes: 2
+            - shell: bash
               env:
-                TOKEN: ${{ secrets.PRIVATE_PLUGINS_TOKEN }}
+                GH_TOKEN: ${{ github.token }}
               run: |
-                if [[ -z "$TOKEN" ]]; then
-                  echo "No private plugins token to revoke."
-                elif GH_TOKEN="$TOKEN" timeout 60 gh api --method DELETE installation/token --silent; then
-                  echo "Revoked the private plugins token."
-                else
-                  echo "::warning::Could not revoke the private plugins token. It expires an hour after central wrote it."
-                fi
+                ids="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+                  -q '.artifacts[] | select(.name | test("^private-dependencies-[0-9]+$")) | .id')"
+                for id in $ids; do
+                  gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" ||
+                    echo "::warning::Couldn't delete artifact $id. It expires within a day."
+                done

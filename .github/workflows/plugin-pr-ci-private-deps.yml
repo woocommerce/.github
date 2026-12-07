@@ -10,8 +10,8 @@ name: Pull request CI
 #
 # Like plugin-pr-ci.yml, except that the integration suite and E2E get their private plugins from the
 # private dependencies broker instead of ORG_DOWNLOADS: they must be in the caller's
-# .github/a8c-apps.json, and bin/hooks/e2e-prepare.sh must read them from
-# WOO_PRIVATE_DEPENDENCIES_DIR (plugin-e2e-private-deps.yml). PHPStan still uses ORG_DOWNLOADS.
+# .github/a8c-apps.json, and bin/hooks/e2e-prepare.sh must take them from WOO_PRIVATE_PLUGINS_DIR
+# or WOO_PRIVATE_PLUGIN_ZIPS_DIR (plugin-e2e-private-deps.yml). PHPStan still uses ORG_DOWNLOADS.
 # https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
 #
 #   ci:

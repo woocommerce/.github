@@ -132,77 +132,14 @@ jobs:
     steps:
 
       # Outside the workspace, and before checkout, as plugin-phpunit.yml downloads them.
-      - name: Download the private dependencies
-        if: ${{ inputs.trusted-plugins && inputs.private-dependencies-artifact != '' && toJSON(fromJSON(needs.config.outputs.json).privatePlugins) != '[]' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ inputs.private-dependencies-artifact }}
-          path: ${{ runner.temp }}/private-dependencies
-
       - name: Unpack private plugins
         if: ${{ inputs.trusted-plugins && toJSON(fromJSON(needs.config.outputs.json).privatePlugins) != '[]' }}
-        env:
-          SUITE: ${{ inputs.suite }}
-          PLUGINS: ${{ toJSON(fromJSON(needs.config.outputs.json).privatePlugins) }}
-          DEPS: ${{ inputs.private-dependencies-artifact != '' && format('{0}/private-dependencies', runner.temp) || '' }}
-        run: |
-          plugins_dir="$RUNNER_TEMP/plugins"
-          mkdir -p "$plugins_dir" "$RUNNER_TEMP/plugin-zips"
-          echo "WOO_PRIVATE_PLUGINS_DIR=$plugins_dir" >> "$GITHUB_ENV"
-          while IFS= read -r plugin; do
-            slug=$(jq -er '.slug | select(test("^[a-z0-9]+(-[a-z0-9]+)*$"))' <<< "$plugin")
-            # The leg's release of this plugin: empty for the latest, a tag, or `<x.y.z` for the
-            # newest release older than x.y.z (config.woo.phpunit.legs[].plugins).
-            version=$(jq -r --arg slug "$slug" '.pluginVersions[$slug] // ""' <<< "$LEG")
-            source=$(jq -r .source <<< "$plugin")
-            if [[ -n "$version" && "$source" != release ]]; then
-              echo "::error::$slug: a leg can pin only release plugins."
-              exit 1
-            fi
-            # The broker can't list releases, so pick the newest one older than x.y.z that the
-            # artifact holds: .github/a8c-apps.json lists it.
-            if [[ "$version" == '<'* ]]; then
-              minimum=${version#<}
-              version=$(find "$DEPS/woocommerce/$slug/releases" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null |
-                grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | { cat; echo "$minimum"; } | sort -V -u |
-                awk -v minimum="$minimum" '$0 == minimum { print previous; exit } { previous = $0 }')
-              [[ -n "$version" ]] || { echo "::error::$slug: no release older than $minimum in the private dependencies artifact. Add the newest one, { \"repo\": \"woocommerce/$slug\", \"release\": \"<tag>\", \"asset\": \"$slug.zip\" }, to .github/a8c-apps.json."; exit 1; }
-            fi
-            [[ -z "$version" || "$version" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] || { echo "::error::Invalid $slug release '$version'."; exit 1; }
-            case $source in
-              release)
-                zip="$DEPS/woocommerce/$slug/releases/${version:-latest}/$slug.zip"
-                entry="{ \"repo\": \"woocommerce/$slug\", \"release\": \"${version:-latest}\", \"asset\": \"$slug.zip\" }"
-                echo "$slug release: ${version:-latest}" | tee -a "$GITHUB_STEP_SUMMARY"
-                ;;
-              all-plugins)
-                zip="$DEPS/woocommerce/all-plugins/$slug.zip"
-                entry="\"$slug\" in the woocommerce/all-plugins entry's slugs"
-                ;;
-              wordpress.org)
-                zip="$RUNNER_TEMP/plugin-zips/$slug.zip"
-                curl --fail --silent --show-error --location --proto '=https' --output "$zip" "https://downloads.wordpress.org/plugin/$slug.latest-stable.zip"
-                ;;
-              *)
-                echo "::error::Unknown source for $slug."
-                exit 1
-                ;;
-            esac
-            if [[ ! -f "$zip" ]]; then
-              echo "::error::$slug isn't in the private dependencies artifact. Pass private-dependencies-artifact, and put $entry in .github/a8c-apps.json (with its repoId)."
-              exit 1
-            fi
-            unzip -q "$zip" -d "$plugins_dir"
-            test -f "$plugins_dir/$slug/$slug.php"
-            if [[ $(jq -r .hookOnly <<< "$plugin") != true ]]; then
-              dir_env=$(jq -r .dirEnv <<< "$plugin")
-              require_env=$(jq -r .requireEnv <<< "$plugin")
-              [[ -z "$dir_env" ]] || echo "$dir_env=$plugins_dir/$slug" >> "$GITHUB_ENV"
-              # Makes the tests that need the plugin fail, not skip, when it did not load.
-              [[ -z "$require_env" ]] || echo "$require_env=1" >> "$GITHUB_ENV"
-            fi
-            echo "Unpacked $slug."
-          done < <(jq -c --arg suite "$SUITE" '.[] | select(.suites | index($suite))' <<< "$PLUGINS")
+        uses: $/actions/unpack-private-dependencies
+        with:
+          artifact: ${{ inputs.private-dependencies-artifact }}
+          suite: ${{ inputs.suite }}
+          plugins: ${{ toJSON(fromJSON(needs.config.outputs.json).privatePlugins) }}
+          versions: ${{ toJSON(matrix.pluginVersions) }}
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

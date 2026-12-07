@@ -1,10 +1,10 @@
 name: Acceptance tests with Docker
 
 # plugin-e2e.yml with the private plugins taken from the private dependencies broker's artifact
-# instead of ORG_DOWNLOADS. bin/e2e.sh prepare gets WOO_PRIVATE_DEPENDENCIES_DIR, the artifact's
-# folder, so the plugin's bin/hooks/e2e-prepare.sh unzips them from there, for example
-# "$WOO_PRIVATE_DEPENDENCIES_DIR/woocommerce/<slug>/releases/latest/<slug>.zip", instead of
-# downloading them. https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
+# instead of ORG_DOWNLOADS. With config.woo.e2e.privatePlugins, every plugin in the artifact is
+# unpacked before bin/e2e.sh prepare, which gets WOO_PRIVATE_PLUGIN_ZIPS_DIR (<slug>.zip) and
+# WOO_PRIVATE_PLUGINS_DIR (<slug>/). The plugin's bin/hooks/e2e-prepare.sh takes them from there
+# instead of downloading them. https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
 #
 #   e2e-tests:
 #     needs: [build, deps]
@@ -127,17 +127,14 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # After the dependency install, as plugin-e2e.yml keeps ORG_DOWNLOADS from install scripts.
-      - name: Download the private dependencies
-        if: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins && inputs.private-dependencies-artifact != '' }}
-        id: deps
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Unpack private plugins
+        if: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins }}
+        uses: $/actions/unpack-private-dependencies
         with:
-          name: ${{ inputs.private-dependencies-artifact }}
-          path: ${{ runner.temp }}/private-dependencies
+          artifact: ${{ inputs.private-dependencies-artifact }}
 
       - name: Setup Environment
         env:
-          WOO_PRIVATE_DEPENDENCIES_DIR: ${{ steps.deps.outcome == 'success' && format('{0}/private-dependencies', runner.temp) || '' }}
           E2E_PLUGIN_ZIP: ${{ steps.candidate.outputs.zip }}
         # With no ZIP path, `prepare` builds a ZIP from source; require the verified one instead.
         run: |

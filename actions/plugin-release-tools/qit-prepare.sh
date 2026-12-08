@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+report_path() {
+    jq -er --arg key "$2" '
+        .test.results[$key] | strings |
+        select(test("^(\\./)?[a-zA-Z0-9._/-]+$") and
+               (startswith("/") | not) and
+               (split("/") | all(. != "..")))
+    ' "$1/qit-test.json"
+}
+
+build_archive() {
+    pnpm install --frozen-lockfile --ignore-scripts
+
+    local scratch package archive digest ctrf blob
+    scratch=$(mktemp -d "$RUNNER_TEMP/qit-package.XXXXXX")
+    package=$(TMPDIR="$scratch" node tests/qit/build.cjs)
+    package=$(realpath -- "$package")
+    if [[ "$package" != "$scratch/"* || ! -d "$package" ]]; then
+        echo "::error::The QIT builder must write a fresh package inside TMPDIR." >&2
+        exit 1
+    fi
+
+    if ! jq -e --arg package "$PLUGIN_SLUG/e2e" '
+        .package == $package and .package_type == "test" and .test_type == "e2e" and
+        ((.subpackages // {}) | length == 0)
+    ' "$package/qit-test.json" > /dev/null; then
+        echo "::error::Expected a single QIT test package named $PLUGIN_SLUG/e2e." >&2
+        exit 1
+    fi
+    if ! ctrf=$(report_path "$package" ctrf-json) || ! blob=$(report_path "$package" blob-dir); then
+        echo "::error::The QIT manifest needs relative paths for the CTRF and Playwright blob reports." >&2
+        exit 1
+    fi
+    if [[ -e "$package/$ctrf" || -e "$package/$blob" ]] ||
+        [[ -n $(find "$package" \( -type l -o -name .git -o -name vendor -o -name node_modules -o -name '.env*' -o -name .npmrc -o -name auth.json \) -print -quit) ]]; then
+        echo "::error::The package directory contains reports, dependencies, links, or local configuration." >&2
+        exit 1
+    fi
+
+    archive="$scratch/qit-package.zip"
+    (cd "$package" && zip -q -r "$archive" .)
+    digest=$(sha256sum -- "$archive")
+    printf 'archive=%s\nsha256=%s\n' "$archive" "${digest%% *}" >> "$GITHUB_OUTPUT"
+}
+
+test_archive() {
+    local package ctrf blob exit_status=0 merged expected_status result_state failed
+    printf '%s  %s\n' "$PACKAGE_SHA256" "$PACKAGE_ARCHIVE" | sha256sum --check -
+    printf '%s  %s\n' "$CANDIDATE_SHA256" "$CANDIDATE_ZIP" | sha256sum --check -
+    package=$(mktemp -d "$RUNNER_TEMP/qit-test.XXXXXX")
+
+    # Match the registry downloader, which extracts with PHP and makes .sh files executable.
+    php -r '
+        $zip = new ZipArchive();
+        if ( $zip->open( $argv[1] ) !== true || ! $zip->extractTo( $argv[2] ) ) {
+            exit( 1 );
+        }
+    ' "$PACKAGE_ARCHIVE" "$package"
+    find "$package" -type f -name '*.sh' -exec chmod 0755 '{}' +
+
+    ctrf=$(report_path "$package" ctrf-json)
+    blob=$(report_path "$package" blob-dir)
+    qit run:e2e "$PLUGIN_SLUG" --zip="$CANDIDATE_ZIP" --test-package="$package" \
+        --wp=stable --woo=stable --php=8.4 --no-interaction || exit_status=$?
+
+    expected_status=passed
+    if (( exit_status != 0 )); then
+        expected_status=failed
+    fi
+    if (( exit_status > 1 )) ||
+        ! jq -e --argjson exit "$exit_status" '
+            .results.summary | .passed + .failed > 0 and
+            (if $exit == 0 then .failed == 0 else .failed > 0 end)
+        ' "$package/$ctrf" > /dev/null ||
+        [[ -z $(find "$package/$blob" -type f -name '*.zip' -size +0c -print -quit) ]]; then
+        echo "::error::QIT must run browser tests and generate both reports." >&2
+        exit 1
+    fi
+
+    # A failed assertion is still a usable package. Setup and teardown must complete.
+    merged=$(jq -er --arg slug "$PLUGIN_SLUG" --arg status "$expected_status" --arg package "$package" '
+        select(.environment.sut.slug == $slug and .status == $status and
+               (.test_packages | length == 1 and .[0].path == $package)) |
+        .artifacts.reports[] | select(.type == "ctrf") | .path
+    ' "$QIT_HOME/last-run.json")
+    failed=$(jq -er '.results.summary.failed' "$package/$ctrf")
+    if ! jq -e --argjson failed "$failed" '
+        .results.summary.failed == $failed and
+        (.results.tests | (type == "array") and any(.[]; .extra.isLifecycle == true) and
+         all(.[]; .extra.isLifecycle != true or .status == "passed"))
+    ' "$merged" > /dev/null; then
+        echo "::error::The merged QIT results must account for the browser tests and successful lifecycle phases." >&2
+        exit 1
+    fi
+
+    result_state=$(jq -er '.results.summary | "\(.passed) passed, \(.failed) failed, \(.skipped) skipped"' "$package/$ctrf")
+    if (( exit_status != 0 )); then
+        echo "::warning::QIT generated both reports with browser test failures. $result_state"
+    fi
+    printf '%s  %s\n' "$PACKAGE_SHA256" "$PACKAGE_ARCHIVE" | sha256sum --check -
+    printf 'QIT package validation for `%s/e2e` completed with %s.\n' "$PLUGIN_SLUG" "$result_state" >> "$GITHUB_STEP_SUMMARY"
+}
+
+case "${1:-}" in
+    build) build_archive ;;
+    test) test_archive ;;
+    *) echo "Pass build or test." >&2; exit 1 ;;
+esac

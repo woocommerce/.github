@@ -1,0 +1,110 @@
+name: Prepare QIT release test package
+
+on:
+  workflow_call:
+    inputs:
+      slug:
+        description: QIT namespace and production ZIP base name.
+        type: string
+        required: true
+      checkout-ref:
+        description: Pinned release commit.
+        type: string
+        required: true
+      artifact-id:
+        description: ID of the production release candidate.
+        type: string
+        required: true
+      source-sha:
+        description: Source commit recorded by the candidate build.
+        type: string
+        required: true
+      sha256:
+        description: SHA-256 of the production ZIP.
+        type: string
+        required: true
+    secrets:
+      ORG_PARTNER_USER:
+        required: true
+      ORG_PARTNER_SECRET:
+        required: true
+    outputs:
+      artifact-id:
+        description: ID of the tested QIT package archive artifact.
+        value: ${{ jobs.prepare.outputs.artifact-id }}
+      sha256:
+        description: SHA-256 of the tested QIT package archive.
+        value: ${{ jobs.prepare.outputs.sha256 }}
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    env:
+      PLUGIN_SLUG: ${{ inputs.slug }}
+      QIT_DISABLE_ONBOARDING: yes
+
+    steps:
+      - name: Verify the production release candidate
+        id: candidate
+        uses: $/actions/verify-candidate-zip
+        with:
+          artifact-id: ${{ inputs.artifact-id }}
+          source-sha: ${{ inputs.source-sha }}
+          expected-source-sha: ${{ inputs.checkout-ref }}
+          sha256: ${{ inputs.sha256 }}
+          zip-name: ${{ inputs.slug }}.zip
+
+      - name: Check out the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.checkout-ref }}
+          persist-credentials: false
+
+      - name: Set up the plugin environment
+        uses: $/actions/setup-plugin-env
+        with:
+          node: 'true'
+
+      - name: Load release tools
+        id: tools
+        uses: $/actions/plugin-release-tools
+
+      - name: Build the QIT archive
+        id: package
+        env:
+          RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+        run: bash "$RELEASE_TOOLS/qit-prepare.sh" build
+
+      - name: Install Playwright and its system dependencies
+        run: pnpm run test:e2e:install --with-deps
+
+      - name: Set up QIT
+        uses: $/actions/setup-qit-package-cli
+        with:
+          partner-user: ${{ secrets.ORG_PARTNER_USER }}
+          partner-secret: ${{ secrets.ORG_PARTNER_SECRET }}
+
+      - name: Run the archive against the candidate
+        env:
+          CANDIDATE_ZIP: ${{ steps.candidate.outputs.zip }}
+          CANDIDATE_SHA256: ${{ inputs.sha256 }}
+          PACKAGE_ARCHIVE: ${{ steps.package.outputs.archive }}
+          PACKAGE_SHA256: ${{ steps.package.outputs.sha256 }}
+          RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+        run: bash "$RELEASE_TOOLS/qit-prepare.sh" test
+
+      - name: Upload the tested QIT archive
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-qit-package-${{ github.run_attempt }}
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error

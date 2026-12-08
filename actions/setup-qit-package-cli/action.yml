@@ -1,0 +1,41 @@
+name: Set up QIT package CLI
+description: Install the pinned QIT CLI and authenticate a Marketplace partner.
+inputs:
+  partner-user:
+    description: QIT Marketplace partner user.
+    required: true
+  partner-secret:
+    description: QIT Marketplace partner token.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Set up PHP for QIT
+      uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+      with:
+        php-version: '8.4'
+        extensions: curl, mbstring, xml, zip
+        tools: composer
+        coverage: none
+
+    - name: Install QIT CLI
+      shell: bash
+      run: |
+        tools=$(mktemp -d "$RUNNER_TEMP/qit-cli.XXXXXX")
+        composer --working-dir="$tools" require 'woocommerce/qit-cli:1.3.4' --no-interaction --no-progress
+        printf '%s\n' "$tools/vendor/bin" >> "$GITHUB_PATH"
+        printf 'QIT_HOME=%s\n' "$tools/home" >> "$GITHUB_ENV"
+
+    - name: Authenticate QIT partner
+      shell: bash
+      env:
+        PARTNER_USER: ${{ inputs.partner-user }}
+        PARTNER_SECRET: ${{ inputs.partner-secret }}
+        QIT_DISABLE_ONBOARDING: yes
+      run: |
+        if [[ -z "$PARTNER_USER" || -z "$PARTNER_SECRET" ]]; then
+          echo "::error::QIT partner credentials are required to prepare or publish a test package."
+          exit 1
+        fi
+        qit partner:add --user="$PARTNER_USER" --qit_token="$PARTNER_SECRET" --no-interaction

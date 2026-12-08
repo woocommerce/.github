@@ -1,0 +1,74 @@
+name: Publish QIT release test package
+
+on:
+  workflow_call:
+    inputs:
+      slug:
+        description: QIT namespace.
+        type: string
+        required: true
+      version:
+        description: Shipped plugin version.
+        type: string
+        required: true
+      source-sha:
+        description: Pinned release commit.
+        type: string
+        required: true
+      product-id:
+        description: WooCommerce.com product ID from reviewed trunk metadata.
+        type: string
+        required: true
+      artifact-id:
+        description: ID of the tested QIT package archive artifact.
+        type: string
+        required: true
+      sha256:
+        description: SHA-256 of the tested QIT package archive.
+        type: string
+        required: true
+    secrets:
+      ORG_PARTNER_USER:
+        required: true
+      ORG_PARTNER_SECRET:
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: publish-qit-package-${{ inputs.slug }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download the tested QIT archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          path: ${{ runner.temp }}/tested-qit-package
+
+      - name: Set up QIT
+        uses: $/actions/setup-qit-package-cli
+        with:
+          partner-user: ${{ secrets.ORG_PARTNER_USER }}
+          partner-secret: ${{ secrets.ORG_PARTNER_SECRET }}
+
+      - name: Load release tools
+        id: tools
+        uses: $/actions/plugin-release-tools
+
+      - name: Publish and verify the QIT package
+        env:
+          PACKAGE_ARCHIVE: ${{ runner.temp }}/tested-qit-package/qit-package.zip
+          PACKAGE_SHA256: ${{ inputs.sha256 }}
+          PLUGIN_SLUG: ${{ inputs.slug }}
+          PRODUCT_ID: ${{ inputs.product-id }}
+          RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+        run: bash "$RELEASE_TOOLS/qit-publish.sh"

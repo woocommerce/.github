@@ -35,6 +35,10 @@ on:
         description: Slack destination. Leave blank to skip notifications.
         type: string
         required: false
+      publish-qit-package:
+        description: Prepare and publish a versioned QIT E2E package after a WooCommerce.com release.
+        type: boolean
+        default: false
     secrets:
       # Private plugin downloads for E2E.
       ORG_DOWNLOADS:
@@ -43,6 +47,9 @@ on:
       ORG_PARTNER_USER:
         required: false
       ORG_PARTNER_DEPLOY_SECRET:
+        required: false
+      # QIT registry credentials, shared with the cron QIT workflow.
+      ORG_PARTNER_SECRET:
         required: false
       # WordPress.org deployment: woo-product-deploy checkout and SVN credentials.
       ORG_DEPLOY_SECRET:
@@ -209,6 +216,24 @@ jobs:
           trusted-plugins: true
         secrets:
           ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
+
+    prepare-qit-package:
+        if: ${{ inputs.publish-qit-package && fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
+        name: Prepare QIT test package
+        needs: [check-versions, build_project]
+        permissions:
+          actions: read
+          contents: read
+        uses: ./.github/workflows/plugin-prepare-qit-package.yml
+        with:
+          slug: ${{ needs.build_project.outputs.slug }}
+          checkout-ref: ${{ needs.check-versions.outputs.commit }}
+          artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+          source-sha: ${{ needs.build_project.outputs.source-sha }}
+          sha256: ${{ needs.build_project.outputs.sha256 }}
+        secrets:
+          ORG_PARTNER_USER: ${{ secrets.ORG_PARTNER_USER }}
+          ORG_PARTNER_SECRET: ${{ secrets.ORG_PARTNER_SECRET }}
 
     check-release-archive:
         if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.pluginCheck }}
@@ -554,9 +579,28 @@ jobs:
                   echo "No open milestone titled '${RELEASE_VERSION}' found, nothing to close."
                 fi
 
+    publish-qit-package:
+        if: ${{ !cancelled() && needs.prepare-qit-package.result == 'success' && needs.deploy.result == 'success' && needs.merge-release.result == 'success' }}
+        name: Publish QIT test package
+        needs: [ check-versions, build_project, release, deploy, prepare-qit-package, merge-release, update_translations, roll-milestone ]
+        permissions:
+          actions: read
+          contents: read
+        uses: ./.github/workflows/plugin-publish-qit-package.yml
+        with:
+          slug: ${{ needs.build_project.outputs.slug }}
+          version: ${{ needs.release.outputs.version }}
+          source-sha: ${{ needs.check-versions.outputs.commit }}
+          product-id: ${{ fromJSON(needs.check-versions.outputs.config).release.productId }}
+          artifact-id: ${{ needs.prepare-qit-package.outputs.artifact-id }}
+          sha256: ${{ needs.prepare-qit-package.outputs.sha256 }}
+        secrets:
+          ORG_PARTNER_USER: ${{ secrets.ORG_PARTNER_USER }}
+          ORG_PARTNER_SECRET: ${{ secrets.ORG_PARTNER_SECRET }}
+
     handle-success:
-        if: ${{ !failure() && !cancelled() && needs.merge-release.result == 'success' }}
-        needs: [ deploy, deploy-wporg, merge-release, check-versions ]
+        if: ${{ !cancelled() && needs.merge-release.result == 'success' && (needs.prepare-qit-package.result == 'skipped' || needs.publish-qit-package.result == 'success') }}
+        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package ]
         name: Handle success
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -572,7 +616,7 @@ jobs:
 
     handle-cancelled:
         if: ${{ cancelled() && needs.check-versions.outputs.release_version != '' }}
-        needs: [ deploy, deploy-wporg, merge-release, check-versions ]
+        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package ]
         name: Handle cancellation
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -587,8 +631,8 @@ jobs:
                 message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* cancelled."
 
     handle-error:
-        if: ${{ failure() && needs.check-versions.outputs.release_version != '' }}
-        needs: [ deploy, deploy-wporg, merge-release, check-versions ]
+        if: ${{ failure() && needs.check-versions.outputs.release_version != '' && (needs.merge-release.result != 'success' || needs.prepare-qit-package.result == 'failure' || needs.publish-qit-package.result == 'failure') }}
+        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package ]
         name: Handle failure
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -597,7 +641,15 @@ jobs:
           RELEASE_VERSION: ${{ needs.check-versions.outputs.release_version }}
         steps:
           - uses: $/actions/notify-slack
+            if: needs.merge-release.result != 'success'
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: failure
                 message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* failed."
+
+          - uses: $/actions/notify-slack
+            if: needs.merge-release.result == 'success'
+            with:
+                slack-channel: ${{ inputs.slack-channel }}
+                status: failure
+                message: "${{ github.repository }} *v${{ env.RELEASE_VERSION }}* shipped. QIT test package preparation or publishing failed in <{{workflowRunUrl}}|run {{runId}}>. Re-run failed jobs to retry."

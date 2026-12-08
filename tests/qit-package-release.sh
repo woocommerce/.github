@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+tools=$(cd "${1:-actions/plugin-release-tools}" && pwd -P)
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+cd -P "$fixture"
+fixture=$PWD
+
+expect_failure() {
+    local expected=$1 output
+    shift
+    if output=$("$@" 2>&1) || [[ "$output" != *"$expected"* ]]; then
+        printf 'Expected failure mentioning %s:\n%s\n' "$expected" "$output" >&2
+        exit 1
+    fi
+}
+
+mkdir -p mock-bin tests/qit runner qit-home registry
+export PATH="$fixture/mock-bin:$PATH"
+export RUNNER_TEMP="$fixture/runner" QIT_HOME="$fixture/qit-home"
+export GITHUB_OUTPUT="$fixture/outputs" GITHUB_STEP_SUMMARY="$fixture/summary"
+export PLUGIN_SLUG=woocommerce-example RELEASE_VERSION=2.3.4 PRODUCT_ID=123
+export SOURCE_SHA=1234567890123456789012345678901234567890
+export CANDIDATE_ZIP="$fixture/candidate.zip"
+export REGISTRY="$fixture/registry" QIT_CALLS="$fixture/qit-calls"
+printf 'candidate archive\n' > "$CANDIDATE_ZIP"
+digest=$(sha256sum "$CANDIDATE_ZIP")
+export CANDIDATE_SHA256=${digest%% *}
+
+cat > mock-bin/pnpm <<'MOCK'
+#!/usr/bin/env bash
+[[ "$*" == "install --frozen-lockfile --ignore-scripts" ]]
+MOCK
+
+cat > tests/qit/build.cjs <<'MOCK'
+const fs = require( 'node:fs' );
+const path = require( 'node:path' );
+const stage = fs.mkdtempSync( path.join( process.env.TMPDIR, 'fixture-' ) );
+const results = { 'ctrf-json': './results/ctrf.json', 'blob-dir': './results/blob' };
+if ( process.env.OMIT_BLOB === 'true' ) {
+    delete results['blob-dir'];
+}
+fs.writeFileSync( path.join( stage, 'qit-test.json' ), JSON.stringify( {
+    package: 'woocommerce-example/e2e',
+    package_type: 'test',
+    test_type: 'e2e',
+    test: { results },
+} ) );
+fs.writeFileSync( path.join( stage, 'setup.sh' ), '#!/usr/bin/env bash\ntrue\n', { mode: 0o755 } );
+process.stdout.write( stage + '\n' );
+MOCK
+
+cat > mock-bin/qit <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "$1" in
+    run:e2e)
+        [[ "$*" == *"--zip=$CANDIDATE_ZIP"* ]]
+        package=
+        for argument in "$@"; do
+            case "$argument" in
+                --test-package=*) package=${argument#*=} ;;
+            esac
+        done
+        [[ -x "$package/setup.sh" ]]
+        if [[ ${SMOKE_MODE:-pass} == setup-fail ]]; then
+            exit 1
+        fi
+
+        passed=1 failed=0 lifecycle=passed state=passed exit_status=0
+        if [[ ${SMOKE_MODE:-pass} != pass ]]; then
+            passed=0 failed=1 state=failed exit_status=1
+        fi
+        if [[ ${SMOKE_MODE:-pass} == teardown-fail ]]; then
+            lifecycle=failed
+        fi
+        mkdir -p "$package/results/blob"
+        jq -n --argjson passed "$passed" --argjson failed "$failed" \
+            '{results: {summary: {$passed, $failed, skipped: 0}}}' > "$package/results/ctrf.json"
+        if [[ ${SMOKE_MODE:-pass} != missing-blob ]]; then
+            (cd "$package" && zip -q results/blob/report.zip qit-test.json)
+        fi
+        merged="$QIT_HOME/merged.json"
+        jq -n --argjson failed "$failed" --arg lifecycle "$lifecycle" --arg mode "${SMOKE_MODE:-pass}" '
+            {results: {summary: {$failed}, tests: [{status: $lifecycle, extra: {isLifecycle: ($mode != "missing-lifecycle")}}]}}
+        ' > "$merged"
+        jq -n --arg slug "$PLUGIN_SLUG" --arg status "$state" --arg path "$merged" --arg package "$package" '
+            {$status, environment: {sut: {$slug}}, test_packages: [{path: $package}], artifacts: {reports: [{type: "ctrf", $path}]}}
+        ' > "$QIT_HOME/last-run.json"
+        exit "$exit_status"
+        ;;
+    package:list)
+        if [[ ${LIST_FAIL:-false} == true ]]; then
+            printf '%s\n' '{"success":false,"error":"Registry unavailable"}'
+            exit 1
+        fi
+        [[ "$*" == *"--namespace=$PLUGIN_SLUG"* ]]
+        page=1
+        for argument in "$@"; do
+            case "$argument" in
+                --page=*) page=${argument#*=} ;;
+            esac
+        done
+        shopt -s nullglob
+        printf '%s\n' 'Fetching available packages...'
+        for archive in "$REGISTRY"/*.zip; do
+            tag=${archive##*/}
+            tag=${tag%.zip}
+            hash=$(sha256sum "$archive")
+            jq -cn --arg id "$PLUGIN_SLUG/e2e:$tag" --arg checksum "${hash%% *}" '{package_id: $id, $checksum}'
+        done | jq -s --argjson page "$page" '
+            {success: true, $page, total_pages: 2, packages: (if $page == 1 then [] else . end)}
+        '
+        ;;
+    package:publish)
+        [[ "$2" == "$PACKAGE_ARCHIVE" ]]
+        printf '%s\n' "$3" >> "$QIT_CALLS"
+        cp "$2" "$REGISTRY/$3.zip"
+        ;;
+    package:download)
+        [[ "$*" == *"--no-extract --no-install"* ]]
+        identifier=$2
+        tag=${identifier##*:}
+        destination=
+        for argument in "$@"; do
+            case "$argument" in
+                --output-dir=*) destination=${argument#*=} ;;
+            esac
+        done
+        cp "$REGISTRY/$tag.zip" "$destination/package.zip"
+        if [[ ${CORRUPT_DOWNLOAD:-false} == true ]]; then
+            printf 'corrupt\n' >> "$destination/package.zip"
+        fi
+        ;;
+    *)
+        printf 'Unexpected QIT call: %s\n' "$*" >&2
+        exit 2
+        ;;
+esac
+MOCK
+
+cat > mock-bin/curl <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+[[ ${!#} == https://woocommerce.com/wp-json/helper/1.0/info ]]
+jq -cn --arg version "${MARKETPLACE_VERSION:-$RELEASE_VERSION}" '{$version}'
+MOCK
+
+chmod +x mock-bin/*
+expect_failure 'needs relative paths' env OMIT_BLOB=true bash "$tools/qit-prepare.sh" build
+bash "$tools/qit-prepare.sh" build
+PACKAGE_ARCHIVE=$(sed -n 's/^archive=//p' "$GITHUB_OUTPUT")
+PACKAGE_SHA256=$(sed -n 's/^sha256=//p' "$GITHUB_OUTPUT")
+export PACKAGE_ARCHIVE PACKAGE_SHA256
+bash "$tools/qit-prepare.sh" test
+SMOKE_MODE=assertion-fail bash "$tools/qit-prepare.sh" test
+expect_failure 'must run browser tests' env SMOKE_MODE=setup-fail bash "$tools/qit-prepare.sh" test
+expect_failure 'must run browser tests' env SMOKE_MODE=missing-blob bash "$tools/qit-prepare.sh" test
+expect_failure 'successful lifecycle phases' env SMOKE_MODE=teardown-fail bash "$tools/qit-prepare.sh" test
+expect_failure 'successful lifecycle phases' env SMOKE_MODE=missing-lifecycle bash "$tools/qit-prepare.sh" test
+
+bash "$tools/qit-publish.sh"
+[[ $(cat "$QIT_CALLS") == "$RELEASE_VERSION"$'\nlatest' ]]
+cmp "$PACKAGE_ARCHIVE" "$REGISTRY/latest.zip"
+: > "$QIT_CALLS"
+bash "$tools/qit-publish.sh"
+[[ ! -s "$QIT_CALLS" ]]
+expect_failure 'Could not check the QIT registry' env LIST_FAIL=true bash "$tools/qit-publish.sh"
+[[ ! -s "$QIT_CALLS" ]]
+printf 'conflict\n' > "$REGISTRY/$RELEASE_VERSION.zip"
+expect_failure 'already exists with a different digest' bash "$tools/qit-publish.sh"
+[[ ! -s "$QIT_CALLS" ]]
+
+rm -- "$REGISTRY/$RELEASE_VERSION.zip"
+MARKETPLACE_VERSION=2.3.5 bash "$tools/qit-publish.sh"
+[[ $(cat "$QIT_CALLS") == "$RELEASE_VERSION" ]]
+
+: > "$QIT_CALLS"
+rm -- "$REGISTRY/$RELEASE_VERSION.zip"
+expect_failure 'checksum did NOT match' env CORRUPT_DOWNLOAD=true bash "$tools/qit-publish.sh"
+[[ $(cat "$QIT_CALLS") == "$RELEASE_VERSION" ]]
+printf 'QIT package release checks passed.\n'

@@ -13,6 +13,8 @@ on:
       - .github/workflows/plugin-js-lint.yml
       - .github/workflows/plugin-phpunit.yml
       - .github/workflows/plugin-qit.yml
+      - .github/workflows/plugin-prepare-qit-package.yml
+      - .github/workflows/plugin-publish-qit-package.yml
       - .github/workflows/plugin-release-smoke-test.yml
       - .github/workflows/plugin-release-start.yml
       - .github/workflows/plugin-release.yml
@@ -25,6 +27,8 @@ on:
       - actions/qit-runtime-versions/**
       - actions/read-plugin-config/**
       - actions/read-pr-versions/**
+      - actions/setup-qit-package-cli/**
+      - tests/qit-package-release.sh
       - tests/pr-validation.sh
       - tests/qit-runtime-versions.py
       - tests/release-tools.sh
@@ -59,6 +63,14 @@ jobs:
         run: bash tests/pr-validation.sh
       - name: Test QIT version reporting
         run: python3 tests/qit-runtime-versions.py
+      - name: Set up PHP ZIP extraction for QIT package tests
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          extensions: zip
+          coverage: none
+      - name: Rehearse QIT package preparation and publication
+        run: bash tests/qit-package-release.sh
       - name: Skip Slack with a blank channel
         uses: $/actions/notify-slack
         env:

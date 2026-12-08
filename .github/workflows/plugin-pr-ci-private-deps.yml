@@ -184,7 +184,7 @@ jobs:
       if: ${{ github.event.pull_request.head.repo.full_name == github.repository && (needs.changes.outputs.php == 'true' || (github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && fromJSON(needs.config.outputs.json).e2e.privatePlugins)) }}
       permissions:
         id-token: write
-      uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@7ef9b5e99a46f96784f3635906333ab501100924 # trunk
+      uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@ec7bf1899cf622907a2d38427698257569104862 # v1.0.0
 
     # config.woo.pullRequests.privatePlugins: the suite needs private plugins in every run, so
     # same-repository pull requests get them from the broker and fork pull requests skip it with a

@@ -1,0 +1,58 @@
+name: Unpack private dependencies
+description: Unpack private plugins from the private dependencies broker's cache, for PHPUnit or E2E. No token involved.
+
+# The broker's deps job (https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md)
+# downloads the files the caller's .github/a8c-apps.json lists into a cache for the run. Later steps
+# get WOO_PRIVATE_PLUGIN_ZIPS_DIR (<slug>.zip) and WOO_PRIVATE_PLUGINS_DIR (<slug>/, unzipped).
+#
+# PHPUnit: the config.woo.privatePlugins entries for one suite, with each plugin's dirEnv and
+# requireEnv unless it is hookOnly.
+#
+#   - uses: woocommerce/.github/actions/unpack-private-dependencies@<commit SHA>
+#     with:
+#       cache-key: ${{ inputs.private-dependencies-cache-key }}
+#       suite: integration
+#       plugins: ${{ toJSON(fromJSON(needs.config.outputs.json).privatePlugins) }}
+#       versions: ${{ toJSON(matrix.pluginVersions) }}
+#
+# E2E: leave out `plugins` to unpack every plugin in the cache, its latest release when it
+# lists several.
+
+inputs:
+  cache-key:
+    description: The deps job's cache-key output. Empty with only wordpress.org plugins.
+    required: false
+    default: ''
+  suite:
+    description: With `plugins`, unpack only the entries whose suites list this one (unit or integration).
+    required: false
+    default: ''
+  plugins:
+    description: The normalized config.woo.privatePlugins array, as JSON. Empty unpacks every plugin in the cache.
+    required: false
+    default: ''
+  versions:
+    description: Release per slug as a JSON object (a PHPUnit leg's pluginVersions); a missing slug gets the latest release.
+    required: false
+    default: '{}'
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the private dependencies
+      if: inputs.cache-key != ''
+      # The path and actions/cache version the broker's workflow saved it with: a cache matches only then.
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ inputs.cache-key }}
+        path: ${{ runner.temp }}/private-dependencies
+        fail-on-cache-miss: true
+
+    - name: Unpack private plugins
+      shell: bash
+      env:
+        DEPS: ${{ inputs.cache-key != '' && format('{0}/private-dependencies', runner.temp) || '' }}
+        SUITE: ${{ inputs.suite }}
+        PLUGINS: ${{ inputs.plugins }}
+        VERSIONS: ${{ inputs.versions }}
+      run: bash "$GITHUB_ACTION_PATH/unpack.sh"

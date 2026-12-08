@@ -15,6 +15,18 @@ Plugin repositories keep the event triggers, required checks, and repository set
 | `request-external-review.yml` | Pull request target | `plugin-request-external-review.yml` |
 | `test-the-build.yml` | Pull request, including drafts | `plugin-test-the-build.yml` |
 
+`plugin-pr-ci-private-deps.yml` is `plugin-pr-ci.yml` with the integration suite's and E2E's private plugins and PHPStan's private stubs taken from the [private dependencies broker](https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md) instead of `ORG_DOWNLOADS`, through `plugin-phpunit-private-deps.yml`, `plugin-e2e-private-deps.yml` and `plugin-phpstan-private-deps.yml`. To use it:
+
+- List each release and all-plugins plugin in `.github/a8c-apps.json`: a release entry for `latest`, or the tag a leg pins, with the asset `<slug>.zip`. For a `below-minimum` leg, list the newest release below the minimum: the workflow picks the newest one listed.
+- With `config.woo.e2e.privatePlugins`, every plugin in the cache is unpacked before `bin/e2e.sh prepare`. Make `bin/hooks/e2e-prepare.sh` take them from `$WOO_PRIVATE_PLUGINS_DIR/<slug>/` or `$WOO_PRIVATE_PLUGIN_ZIPS_DIR/<slug>.zip` when they're set, instead of downloading them.
+- With private PHPStan stubs, list the `woocommerce/all-plugins` release `latest` with the asset `php-stubs.zip`; the broker grants it in its code, not in `all-plugins`. In `tools/php-stubs/composer.json`, replace the `all-plugins` `vcs` repository with a `path` repository at `package` (the workflow unzips the stubs there), and ignore `tools/php-stubs/package/`:
+
+  ```json
+  { "type": "path", "url": "package", "options": { "symlink": false, "versions": { "woocommerce/php-stubs": "dev-stubs" } } }
+  ```
+
+- Get the grants and the broker's app, and grant the `ci` job `id-token: write` and `actions: write`.
+
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 
 To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` from the plugin caller. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.

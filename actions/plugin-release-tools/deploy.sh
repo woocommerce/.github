@@ -21,6 +21,11 @@ published_version() {
     jq -er '.version | strings | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))'
 }
 
+if [[ "$mode" == current-version ]]; then
+  published_version
+  exit $?
+fi
+
 if [[ "$mode" == confirm ]]; then
   # Allow time for the marketplace to finish deployment and refresh its update data.
   # Keep fleet releases within the shared product-info request limit.
@@ -38,7 +43,7 @@ if [[ "$mode" == confirm ]]; then
 fi
 
 if [[ "$mode" != prepare && "$mode" != submit ]] || [[ ! "$RELEASE_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
-  echo "Pass prepare or submit with a release version and SHA-256, or confirm with a release version." >&2
+  echo "Pass prepare or submit with a release version and SHA-256, or confirm or current-version with a release version." >&2
   exit 1
 fi
 

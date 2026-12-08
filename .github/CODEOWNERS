@@ -1,0 +1,11 @@
+# Owners of everything in this repo. Consumer repos run these workflows, actions and scripts with their own
+# permissions, and the *-private-deps workflows with their private dependencies too.
+* @nerrad @woocommerce/qualityops
+
+# Documentation has no owners, so docs-only PRs need no code owner review.
+*.md
+/images/
+/profile/
+
+# A workflow reads these into an AI prompt, so they keep their owners.
+/mobile/ @nerrad @woocommerce/qualityops

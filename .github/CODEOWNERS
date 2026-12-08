@@ -1,0 +1,5 @@
+# Code that consumer repos run with their own permissions, and the *-private-deps workflows with their private
+# dependencies too. Other paths have no owners.
+/.github/ @nerrad @woocommerce/qualityops
+/actions/ @nerrad @woocommerce/qualityops
+/composer.json @nerrad @woocommerce/qualityops

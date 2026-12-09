@@ -1,0 +1,259 @@
+name: Cron CI
+
+# The plugin's weekly checks: lint, PHPStan, PHPUnit and the integration suite on the scheduled
+# versions (config.woo.phpunit.scheduledWc), the production ZIP, Plugin Check, E2E, QIT on the
+# stable versions and the dependency advisory check, with a Slack message for the outcome. The
+# caller keeps the schedule.
+#
+# Like plugin-cron-ci.yml, except that PHPStan's private stubs and the private plugins of PHPUnit,
+# the integration suite and E2E come from the private dependencies broker instead of ORG_DOWNLOADS,
+# through plugin-phpstan-private-deps.yml, plugin-phpunit-private-deps.yml and
+# plugin-e2e-private-deps.yml. They must be in the caller's .github/a8c-apps.json, including the
+# versions the scheduled legs pin. The README's plugin-pr-ci-private-deps.yml section has the setup.
+# https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
+#
+#   cron:
+#     name: Cron
+#     permissions:
+#       contents: read
+#       actions: write
+#       id-token: write
+#       vulnerability-alerts: read
+#     uses: woocommerce/.github/.github/workflows/plugin-cron-ci-private-deps.yml@<commit SHA>
+#     with:
+#       slack-channel: '#team-ci'
+#     secrets:
+#       ORG_PARTNER_USER: ${{ secrets.ORG_PARTNER_USER }}
+#       ORG_PARTNER_SECRET: ${{ secrets.ORG_PARTNER_SECRET }}
+#       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+on:
+  workflow_call:
+    inputs:
+      slack-channel:
+        description: Slack destination. Leave blank to skip notifications.
+        type: string
+        required: false
+      # Enable the private QIT action from a private WooCommerce repository.
+      use-qit-action:
+        type: boolean
+        default: false
+    secrets:
+      # QIT partner credentials.
+      ORG_PARTNER_USER:
+        required: false
+      ORG_PARTNER_SECRET:
+        required: false
+      # Slack webhook for callers that set slack-channel.
+      SLACK_WEBHOOK_URL:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+
+    config:
+        name: Read plugin metadata
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+          json: ${{ steps.config.outputs.json }}
+        steps:
+          - name: Read config.woo
+            id: config
+            uses: $/actions/read-plugin-config
+
+    php-lint:
+        name: PHP
+        uses: ./.github/workflows/plugin-php-lint.yml
+
+    # The private stubs and plugins for PHPStan, both PHPUnit suites and E2E, from the broker.
+    deps:
+        name: Private dependencies
+        permissions:
+          id-token: write
+        uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@1ac1d296d3f6dd3611bf950d8f6c392c6dd1208d # v1.0.1
+
+    phpstan:
+        name: PHPStan
+        needs: deps
+        uses: ./.github/workflows/plugin-phpstan-private-deps.yml
+        with:
+          private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+    js-lint:
+        if: ${{ fromJSON(needs.config.outputs.json).capabilities.js }}
+        name: JS Linting
+        needs: config
+        uses: ./.github/workflows/plugin-js-lint.yml
+
+    # config.woo.phpunit.scheduledWc (for example `trunk`) replaces the WooCommerce version here,
+    # so a core change that breaks the plugin shows up before it ships.
+    php-tests:
+        if: ${{ !failure() && !cancelled() && fromJSON(needs.config.outputs.json).capabilities.phpunit }}
+        name: PHP
+        needs: [config, php-lint, js-lint, deps]
+        uses: ./.github/workflows/plugin-phpunit-private-deps.yml
+        with:
+          wc-version: ${{ fromJSON(needs.config.outputs.json).phpunit.scheduledWc }}
+          trusted-plugins: true
+          scheduled: true
+          private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+    integration-tests:
+        if: ${{ !failure() && !cancelled() && fromJSON(needs.config.outputs.json).capabilities.integration }}
+        name: PHP integration
+        needs: [config, php-lint, js-lint, deps]
+        uses: ./.github/workflows/plugin-phpunit-private-deps.yml
+        with:
+          suite: integration
+          trusted-plugins: true
+          scheduled: true
+          private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+    build_project:
+        if: ${{ !failure() && !cancelled() }}
+        name: Package
+        needs: [config, php-tests, integration-tests]
+        uses: ./.github/workflows/plugin-build-zip.yml
+        with:
+          qit-derivative: ${{ fromJSON(needs.config.outputs.json).capabilities.qit }}
+
+    # The jobs below need the package, which runs after PHPUnit and the integration suite with
+    # `!failure() && !cancelled()`. A plain `if:` also checks every job further up, so a skipped
+    # integration suite or JavaScript lint would skip them; these keep the same guard.
+    plugin-check:
+        if: ${{ !failure() && !cancelled() && fromJSON(needs.config.outputs.json).capabilities.pluginCheck }}
+        name: Plugin Check
+        needs: [config, build_project]
+        permissions:
+          contents: read
+          actions: read
+        uses: ./.github/workflows/plugin-check.yml
+        with:
+          artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+          source-sha: ${{ needs.build_project.outputs.source-sha }}
+          expected-source-sha: ${{ github.sha }}
+          sha256: ${{ needs.build_project.outputs.sha256 }}
+
+    e2e-tests:
+        if: ${{ !failure() && !cancelled() && fromJSON(needs.config.outputs.json).capabilities.e2e }}
+        name: E2E tests
+        needs: [config, build_project, deps]
+        permissions:
+          contents: read
+          actions: read
+        uses: ./.github/workflows/plugin-e2e-private-deps.yml
+        with:
+          artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+          source-sha: ${{ needs.build_project.outputs.source-sha }}
+          sha256: ${{ needs.build_project.outputs.sha256 }}
+          trusted-plugins: true
+          private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+    qit-tests:
+        if: ${{ !failure() && !cancelled() && fromJSON(needs.config.outputs.json).capabilities.qit }}
+        name: QIT tests
+        needs: [config, build_project]
+        uses: ./.github/workflows/plugin-qit.yml
+        secrets:
+          ORG_PARTNER_USER: ${{ secrets.ORG_PARTNER_USER }}
+          ORG_PARTNER_SECRET: ${{ secrets.ORG_PARTNER_SECRET }}
+        with:
+          extension: ${{ fromJSON(needs.config.outputs.json).qit.extension }}
+          use-qit-action: ${{ inputs.use-qit-action }}
+          plugins: ${{ fromJSON(needs.config.outputs.json).qit.plugins }}
+          artifact: 'acceptance-test-zip'
+          derivative: ${{ fromJSON(needs.config.outputs.json).qit.derivativeExclude != '' && 'qit-derivative' || '' }}
+          timeout-minutes: ${{ fromJSON(needs.config.outputs.json).qit.timeoutMinutes }}
+          test-activation: ${{ 'true' }}
+          test-security: ${{ 'true' }}
+          test-phpcompatibility: ${{ 'true' }}
+          test-validation: ${{ 'true' }}
+          test-phpstan: ${{ 'false' }} # QIT PHPStan uses its own config (no repo bootstrap/baseline); the repo's PHPStan (the shared plugin-phpstan.yml) is the gate.
+          test-woo-api: ${{ 'true' }}
+          test-woo-e2e: ${{ 'true' }}
+          test-additional-plugins: ${{ fromJSON(needs.config.outputs.json).qit.plugins }}
+
+    # Deletes this run's private dependencies cache once the suites are done, whatever happened to
+    # them, and any that earlier runs left behind. Without it a cache stays until GitHub evicts it, and a
+    # scheduled run's cache is on the default branch, where fork pull requests can restore it. Fails
+    # when this run's cache can't be deleted, which the Slack message reports.
+    deps-cleanup:
+        name: Delete private dependencies
+        needs: [deps, phpstan, php-tests, integration-tests, e2e-tests]
+        if: ${{ always() && needs.deps.outputs.cache-key != '' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+          actions: write
+        steps:
+          - shell: bash
+            env:
+              GH_TOKEN: ${{ github.token }}
+              KEY: ${{ needs.deps.outputs.cache-key }}
+            run: |
+              deleted=0
+              gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" || deleted=$?
+              # Older than 6 hours: longer than any run needs its cache.
+              gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
+                --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
+                while read -r old; do
+                  gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
+                done || echo "::warning::Couldn't list old caches to delete."
+              exit "$deleted"
+
+    audit:
+        name: Dependency advisories
+        permissions:
+            vulnerability-alerts: read
+        uses: ./.github/workflows/plugin-audit.yml
+
+    handle-success:
+        if: ${{ !failure() && !cancelled() }}
+        needs: [phpstan, plugin-check, e2e-tests, qit-tests, audit, deps-cleanup]
+        name: Handle success
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions: {}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        steps:
+          - uses: $/actions/notify-slack
+            with:
+                slack-channel: ${{ inputs.slack-channel }}
+                status: success
+                message: "Scheduled workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}> passed."
+
+    handle-cancelled:
+        if: ${{ cancelled() }}
+        needs: [phpstan, plugin-check, e2e-tests, qit-tests, audit, deps-cleanup]
+        name: Handle cancellation
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions: {}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        steps:
+          - uses: $/actions/notify-slack
+            with:
+                slack-channel: ${{ inputs.slack-channel }}
+                status: cancelled
+                message: "Scheduled workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}> cancelled."
+
+    handle-error:
+        if: ${{ failure() }}
+        needs: [phpstan, plugin-check, e2e-tests, qit-tests, audit, deps-cleanup]
+        name: Handle failure
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions: {}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        steps:
+          - uses: $/actions/notify-slack
+            with:
+                slack-channel: ${{ inputs.slack-channel }}
+                status: failure
+                message: "Scheduled workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}> failed."

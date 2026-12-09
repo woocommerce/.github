@@ -26,8 +26,9 @@ Plugin repositories keep the event triggers, required checks, and repository set
   ```
 
 - Get the grants and the broker's app, and grant the `ci` job `id-token: write` and `actions: write`.
+- When PHPStan, the integration suite or E2E fails in a pull request run, rerun it with **Re-run failed jobs** within 6 hours: the run keeps its private dependencies cache for that. Rerun anything else with **Re-run all jobs**.
 
-`plugin-cron-ci-private-deps.yml` does the same for `plugin-cron-ci.yml`, for PHPStan, PHPUnit, the integration suite and E2E. Its PHPUnit and integration legs include the `scheduledOnly` ones, so list the plugin versions those pin too. Grant the `cron` job `id-token: write` and `actions: write`, and stop passing it `ORG_DOWNLOADS`. Move both callers together: once `tools/php-stubs` uses the `path` repository, the plain cron workflow's PHPStan can't install the stubs.
+`plugin-cron-ci-private-deps.yml` does the same for `plugin-cron-ci.yml`, for PHPStan, PHPUnit, the integration suite and E2E. Its PHPUnit and integration legs include the `scheduledOnly` ones, so list the plugin versions those pin too. Grant the `cron` job `id-token: write` and `actions: write`, and stop passing it `ORG_DOWNLOADS`. Move both callers together: once `tools/php-stubs` uses the `path` repository, the plain cron workflow's PHPStan can't install the stubs. Rerun a failed cron run with **Re-run all jobs**: its cache is deleted when it ends.
 
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 

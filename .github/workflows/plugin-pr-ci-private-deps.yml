@@ -202,13 +202,18 @@ jobs:
         trusted-plugins: true
         private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
 
-    # Deletes this run's private dependencies cache once the suites are done, whatever happened to
-    # them, and any that earlier runs left behind. Without it a cache stays until GitHub evicts it.
-    # Fails when this run's cache can't be deleted, so a leftover shows. Not part of the results below.
+    # Deletes this run's private dependencies cache once the suites are done, and any that earlier runs
+    # left behind. Without it a cache stays until GitHub evicts it. A pull request run (ref refs/pull/…)
+    # keeps its cache when a suite that uses it failed or was cancelled, so "Re-run failed jobs" can restore
+    # it: only that pull request's runs can. Other runs delete it whatever happened: a trunk run's cache is
+    # open to every branch's runs. Fails when this run's cache can't be deleted, so a leftover shows. Not
+    # part of the results below.
     deps-cleanup:
       name: Delete private dependencies
       needs: [deps, phpstan, integration-tests, e2e-tests]
-      if: ${{ always() && needs.deps.outputs.cache-key != '' }}
+      if: >-
+        ${{ always() && needs.deps.outputs.cache-key != '' &&
+        (!startsWith(github.ref, 'refs/pull/') || !(contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))) }}
       runs-on: ubuntu-latest
       timeout-minutes: 5
       permissions:

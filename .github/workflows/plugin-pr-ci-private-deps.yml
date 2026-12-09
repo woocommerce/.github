@@ -184,7 +184,7 @@ jobs:
       if: ${{ github.event.pull_request.head.repo.full_name == github.repository && (needs.changes.outputs.php == 'true' || (github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && fromJSON(needs.config.outputs.json).e2e.privatePlugins)) }}
       permissions:
         id-token: write
-      uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@ec7bf1899cf622907a2d38427698257569104862 # v1.0.0
+      uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@1ac1d296d3f6dd3611bf950d8f6c392c6dd1208d # v1.0.1
 
     # config.woo.pullRequests.privatePlugins: the suite needs private plugins in every run, so
     # same-repository pull requests get them from the broker and fork pull requests skip it with a
@@ -208,7 +208,7 @@ jobs:
     deps-cleanup:
       name: Delete private dependencies
       needs: [deps, phpstan, integration-tests, e2e-tests]
-      if: ${{ always() && needs.deps.result != 'skipped' }}
+      if: ${{ always() && needs.deps.outputs.cache-key != '' }}
       runs-on: ubuntu-latest
       timeout-minutes: 5
       permissions:
@@ -219,13 +219,15 @@ jobs:
             GH_TOKEN: ${{ github.token }}
             KEY: ${{ needs.deps.outputs.cache-key }}
           run: |
+            deleted=0
+            gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" || deleted=$?
             # Older than 6 hours: longer than any run needs its cache.
             gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
               --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
               while read -r old; do
                 gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
-              done
-            gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY"
+              done || echo "::warning::Couldn't list old caches to delete."
+            exit "$deleted"
 
     build_project:
       name: Package

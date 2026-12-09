@@ -38,7 +38,7 @@ Both shared PR workflows support `gh local-ci`. To opt in, set `with.local-ci-re
 
 The shared workflow verifies receipts on same-repository pull requests. The receipt must name the configured job, come from the Woo Local CI Checks App, and match the PR's author, head commit, base commit, and config. Actions runs normally when it cannot verify a receipt or the PR head and Actions checkout differ. The individual check contexts and aggregate verdict still report as usual.
 
-Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitutions on new runs. Set a rule's `sampleRate` to the percentage of passing receipts to rerun in CI and compare. JS coverage reports and private-stub PHPStan runs stay in Actions.
+Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitutions on new runs. Set a rule's `sampleRate` to the percentage of passing receipts to rerun in CI and compare. Keep the JS job out of the config's eligibility rules if the job publishes coverage. The verifier also recognizes `--coverage` on `test:js`. PHPStan with private stubs stays in Actions.
 
 To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` from the plugin caller. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.
 

@@ -166,3 +166,13 @@ test('a 100% sample rate retains the job and compares a successful receipt', asy
 	await report({core, decision: sampled, ciOutcome: 'failure'});
 	assert.match(messages[0], /local-ci-parity result=mismatch local=success ci=failure/);
 });
+
+test('reports matching and unfinished Actions jobs as notices', () => {
+	const decision = {substituted: false, id: 42, conclusion: 'success', kind: 'sample'};
+	const messages = [];
+	const core = {notice: (message) => messages.push(message)};
+	report({core, decision, ciOutcome: 'success'});
+	report({core, decision, ciOutcome: 'cancelled'});
+	assert.match(messages[0], /result=agree local=success ci=success/);
+	assert.match(messages[1], /result=inconclusive local=success ci=cancelled/);
+});

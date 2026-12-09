@@ -27,6 +27,8 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 - Get the grants and the broker's app, and grant the `ci` job `id-token: write` and `actions: write`.
 
+`plugin-cron-ci-private-deps.yml` does the same for `plugin-cron-ci.yml`, for PHPStan, PHPUnit, the integration suite and E2E. Its PHPUnit and integration legs include the `scheduledOnly` ones, so list the plugin versions those pin too. Grant the `cron` job `id-token: write` and `actions: write`, and stop passing it `ORG_DOWNLOADS`. Move both callers together: once `tools/php-stubs` uses the `path` repository, the plain cron workflow's PHPStan can't install the stubs.
+
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 
 To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` from the plugin caller. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.

@@ -22,8 +22,6 @@ jobs:
     name: Check for typos
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    env:
-      LOCAL_CI_DECISION: ${{ toJSON(fromJSON(inputs.local-ci-decisions)['CI / Spelling / Check for typos']) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,15 +29,15 @@ jobs:
           persist-credentials: false
 
       - name: Check for typos
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / Spelling / Check for typos'].substituted != true }}
         uses: crate-ci/typos@7f9d0819ca1c008ade73f4b41fa9d258d48f605b # v1.51.1
         with:
           config: ./.github/typos.toml
 
       - name: Report local CI
-        if: ${{ always() && env.LOCAL_CI_DECISION != 'null' }}
+        if: ${{ always() && fromJSON(inputs.local-ci-decisions)['CI / Spelling / Check for typos'] != null }}
         continue-on-error: true
         uses: $/actions/local-ci-receipts
         with:
-          decision: ${{ env.LOCAL_CI_DECISION }}
+          decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)['CI / Spelling / Check for typos']) }}
           ci-outcome: ${{ job.status }}

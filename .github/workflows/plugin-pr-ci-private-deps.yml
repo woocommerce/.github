@@ -165,8 +165,6 @@ jobs:
       timeout-minutes: 5
       permissions:
         contents: read
-      env:
-        LOCAL_CI_DECISION: ${{ toJSON(fromJSON(needs.local-ci.outputs.receipts || '{}')['CI / Workflow lint']) }}
       steps:
         - name: Checkout repository
           uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,15 +172,15 @@ jobs:
             persist-credentials: false
 
         - name: Lint workflows
-          if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+          if: ${{ fromJSON(needs.local-ci.outputs.receipts || '{}')['CI / Workflow lint'].substituted != true }}
           uses: $/actions/actionlint
 
         - name: Report local CI
-          if: ${{ always() && env.LOCAL_CI_DECISION != 'null' }}
+          if: ${{ always() && fromJSON(needs.local-ci.outputs.receipts || '{}')['CI / Workflow lint'] != null }}
           continue-on-error: true
           uses: $/actions/local-ci-receipts
           with:
-            decision: ${{ env.LOCAL_CI_DECISION }}
+            decision: ${{ toJSON(fromJSON(needs.local-ci.outputs.receipts || '{}')['CI / Workflow lint']) }}
             ci-outcome: ${{ job.status }}
 
     # The jobs below run only for ready-for-review PRs.

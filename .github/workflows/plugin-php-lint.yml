@@ -52,9 +52,6 @@ jobs:
       fail-fast: false
       matrix:
         php: ${{ fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).phpLint.php }}
-    env:
-      LOCAL_CI_DECISION: ${{ toJSON(fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)]) }}
-
     steps:
 
       - name: Checkout repository
@@ -66,7 +63,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up PHP and the Composer cache
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)].substituted != true }}
         uses: $/actions/setup-plugin-env
         with:
           php-version: ${{ matrix.php }}
@@ -74,38 +71,38 @@ jobs:
           composer-cache: ${{ inputs.checkout-ref == '' }}
 
       - name: Validate Composer manifest and lockfile
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)].substituted != true }}
         run: composer validate --no-check-all --no-check-publish
 
       - name: Install dependencies
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)].substituted != true }}
         run: |
           composer install --prefer-dist --no-progress --no-ansi --no-interaction --optimize-autoloader
           echo "${PWD}/vendor/bin" >> "$GITHUB_PATH"
 
       - name: Log debug information
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)].substituted != true }}
         run: |
           php --version
           composer --version
 
       # The repository's PHP gate: syntax, PHPCS (baseline or changed lines) and any compatibility checks.
       - name: Run PHP checks
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)].substituted != true }}
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: composer check:php
 
       - name: Run repository PHP checks
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true && hashFiles('bin/hooks/php-lint.sh') != '' }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)].substituted != true && hashFiles('bin/hooks/php-lint.sh') != '' }}
         run: bash bin/hooks/php-lint.sh
 
       - name: Report local CI
-        if: ${{ always() && env.LOCAL_CI_DECISION != 'null' }}
+        if: ${{ always() && fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)] != null }}
         continue-on-error: true
         uses: $/actions/local-ci-receipts
         with:
-          decision: ${{ env.LOCAL_CI_DECISION }}
+          decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)]) }}
           ci-outcome: ${{ job.status }}
 
   # One job per PHP version in config.woo.phpLint.isolatedPhp.
@@ -120,9 +117,6 @@ jobs:
       fail-fast: false
       matrix:
         php: ${{ fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).phpLint.isolatedPhp }}
-    env:
-      LOCAL_CI_DECISION: ${{ toJSON(fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Isolated tests (PHP {0})', matrix.php)]) }}
-
     steps:
 
       - name: Checkout repository
@@ -132,24 +126,24 @@ jobs:
           persist-credentials: false
 
       - name: Set up PHP and the Composer cache
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Isolated tests (PHP {0})', matrix.php)].substituted != true }}
         uses: $/actions/setup-plugin-env
         with:
           php-version: ${{ matrix.php }}
           composer-cache: ${{ inputs.checkout-ref == '' }}
 
       - name: Install dependencies
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Isolated tests (PHP {0})', matrix.php)].substituted != true }}
         run: composer install --prefer-dist --no-progress --no-ansi --no-interaction --optimize-autoloader
 
       - name: Run isolated PHP tests
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Isolated tests (PHP {0})', matrix.php)].substituted != true }}
         run: composer run test:php:isolated
 
       - name: Report local CI
-        if: ${{ always() && env.LOCAL_CI_DECISION != 'null' }}
+        if: ${{ always() && fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Isolated tests (PHP {0})', matrix.php)] != null }}
         continue-on-error: true
         uses: $/actions/local-ci-receipts
         with:
-          decision: ${{ env.LOCAL_CI_DECISION }}
+          decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Isolated tests (PHP {0})', matrix.php)]) }}
           ci-outcome: ${{ job.status }}

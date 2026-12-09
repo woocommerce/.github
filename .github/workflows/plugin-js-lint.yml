@@ -36,9 +36,6 @@ jobs:
     permissions:
       contents: read
 
-    env:
-      LOCAL_CI_DECISION: ${{ toJSON(fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript']) }}
-
     steps:
 
       - name: Checkout repository
@@ -54,29 +51,29 @@ jobs:
           checkout: 'false'
 
       - name: Set up Node.js and the pnpm store cache
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'].substituted != true }}
         uses: $/actions/setup-plugin-env
         with:
           node: true
           node-cache: ${{ inputs.checkout-ref == '' }}
 
       - name: Install Node dependencies
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'].substituted != true }}
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       # The repository's JavaScript gate: licenses, package metadata, styles, scripts and types.
       # ESLint runs once, here: setup-node's ESLint problem matcher turns its output into
       # annotations, on fork pull requests too.
       - name: Run JavaScript checks
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true && inputs.frontend }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'].substituted != true && inputs.frontend }}
         run: pnpm run check:js
 
       - name: Lint Markdown documentation
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true && inputs.docs }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'].substituted != true && inputs.docs }}
         run: pnpm run lint:md:docs
 
       - name: Run JavaScript unit tests
-        if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true && inputs.frontend && fromJSON(steps.config.outputs.json).capabilities.jsTests }}
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'].substituted != true && inputs.frontend && fromJSON(steps.config.outputs.json).capabilities.jsTests }}
         run: pnpm run test:js
 
       - name: Upload JavaScript coverage report
@@ -98,9 +95,9 @@ jobs:
           PY
 
       - name: Report local CI
-        if: ${{ always() && env.LOCAL_CI_DECISION != 'null' }}
+        if: ${{ always() && fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'] != null }}
         continue-on-error: true
         uses: $/actions/local-ci-receipts
         with:
-          decision: ${{ env.LOCAL_CI_DECISION }}
+          decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript']) }}
           ci-outcome: ${{ job.status }}

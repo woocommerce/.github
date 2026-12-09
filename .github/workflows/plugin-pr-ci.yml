@@ -24,6 +24,10 @@ name: Pull request CI
 on:
   workflow_call:
     inputs:
+      local-ci-receipts:
+        description: Verify local CI receipts for eligible same-repository pull requests.
+        type: boolean
+        default: false
       slack-channel:
         description: Slack destination. Leave blank to skip notifications.
         type: string
@@ -36,10 +40,23 @@ on:
       SLACK_WEBHOOK_URL:
         required: false
 
-permissions:
-  contents: read
-
 jobs:
+
+    # Inherit the caller's checks: read grant for this trusted, checkout-free lookup.
+    # Each job that consumes a decision still uses its existing permissions.
+    local-ci:
+      name: Local CI receipts
+      if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+      runs-on: ubuntu-latest
+      timeout-minutes: 2
+      outputs:
+        receipts: ${{ steps.lookup.outputs.receipts }}
+      steps:
+        - name: Verify local CI receipts
+          id: lookup
+          uses: $/actions/local-ci-receipts
+          with:
+            disabled: ${{ vars.LOCAL_CI_RECEIPTS_DISABLED }}
 
     # Detect which kinds of files changed so each check runs only when its
     # inputs change. A workflow change counts as every kind of change, so CI
@@ -84,6 +101,8 @@ jobs:
       name: Read PR metadata
       runs-on: ubuntu-latest
       timeout-minutes: 5
+      permissions:
+        contents: read
       outputs:
         json: ${{ steps.config.outputs.json }}
         WC_VERSION: ${{ steps.extract-commit-values.outputs.WC_VERSION }}
@@ -101,41 +120,51 @@ jobs:
 
     spelling:
       name: Spelling
+      needs: local-ci
+      if: ${{ !cancelled() }}
       uses: ./.github/workflows/plugin-spell-check.yml
+      with:
+        local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
 
     php-lint:
       name: PHP
-      needs: [changes, config]
-      if: ${{ needs.changes.outputs.php == 'true' }}
+      needs: [changes, config, local-ci]
+      if: ${{ !cancelled() && needs.changes.result == 'success' && needs.config.result == 'success' && needs.changes.outputs.php == 'true' }}
       uses: ./.github/workflows/plugin-php-lint.yml
       with:
         event-config: ${{ needs.config.outputs.json }}
+        local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
 
     phpstan:
       name: PHPStan
-      needs: changes
-      if: ${{ needs.changes.outputs.php == 'true' }}
+      needs: [changes, local-ci]
+      if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.php == 'true' }}
       uses: ./.github/workflows/plugin-phpstan.yml
+      with:
+        local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
       secrets:
         ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     js-lint:
       name: JS Linting
-      needs: [changes, config]
-      if: ${{ fromJSON(needs.config.outputs.json).capabilities.js && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true') }}
+      needs: [changes, config, local-ci]
+      if: ${{ !cancelled() && needs.changes.result == 'success' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.js && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true') }}
       uses: ./.github/workflows/plugin-js-lint.yml
       with:
         frontend: ${{ needs.changes.outputs.frontend == 'true' }}
         docs: ${{ needs.changes.outputs.docs == 'true' }}
+        local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
 
     actionlint:
       name: Workflow lint
-      needs: changes
-      if: ${{ needs.changes.outputs.workflows == 'true' }}
+      needs: [changes, local-ci]
+      if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.workflows == 'true' }}
       runs-on: ubuntu-latest
       timeout-minutes: 5
       permissions:
         contents: read
+      env:
+        LOCAL_CI_DECISION: ${{ toJSON(fromJSON(needs.local-ci.outputs.receipts || '{}')['CI / Workflow lint']) }}
       steps:
         - name: Checkout repository
           uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -143,7 +172,16 @@ jobs:
             persist-credentials: false
 
         - name: Lint workflows
+          if: ${{ fromJSON(env.LOCAL_CI_DECISION).substituted != true }}
           uses: $/actions/actionlint
+
+        - name: Report local CI
+          if: ${{ always() && env.LOCAL_CI_DECISION != 'null' }}
+          continue-on-error: true
+          uses: $/actions/local-ci-receipts
+          with:
+            decision: ${{ env.LOCAL_CI_DECISION }}
+            ci-outcome: ${{ job.status }}
 
     # The jobs below run only for ready-for-review PRs.
 

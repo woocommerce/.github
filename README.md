@@ -32,6 +32,14 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 
+### Local CI receipts
+
+Both shared PR workflows support `gh local-ci`. To opt in, set `with.local-ci-receipts: true`, grant the caller's CI job `checks: read`, and add an enabled `.github/local-ci.json` on the plugin's base branch. Require independent server checks before opting in.
+
+The shared workflow verifies receipts on same-repository pull requests. The receipt must name the configured job, come from the Woo Local CI Checks App, and match the PR's author, head commit, base commit, and config. Actions runs normally when it cannot verify a receipt or the PR head and Actions checkout differ. The individual check contexts and aggregate verdict still report as usual.
+
+Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitutions on new runs. Set a rule's `sampleRate` to the percentage of passing receipts to rerun in CI and compare. JS coverage reports and private-stub PHPStan runs stay in Actions.
+
 To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` from the plugin caller. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.
 
 Set capabilities, versions, packaging options, and release product IDs in `package.json` under `config.woo`. The [configuration action](actions/read-plugin-config/action.yml) validates those settings with the WooCommerce reader and schema from one reviewed commit. The reader runs with Bash and jq before plugin dependency installation. Repository-specific setup belongs in the documented `bin/hooks/` scripts and package commands. These run in the checkout that supplies the candidate code.

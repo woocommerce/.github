@@ -1,0 +1,168 @@
+const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
+const {test} = require('node:test');
+const {lookup, report} = require('../actions/local-ci-receipts/receipts.cjs');
+
+const appId = 4830646;
+const repo = {owner: 'woocommerce', repo: 'plugin'};
+const fullName = 'woocommerce/plugin';
+const baseSha = 'a'.repeat(40);
+const headSha = 'b'.repeat(40);
+const mergeSha = 'c'.repeat(40);
+const prefix = 'local-ci/v1: ';
+const codingStandards = 'CI / PHP / Coding standards (PHP 8.4)';
+const js = 'CI / JS Linting / JavaScript';
+const phpstan = 'CI / PHPStan / phpstan';
+
+function setup(options = {}) {
+	const config = {
+		version: 1, host: 'github.com', repository: fullName, baseBranch: 'trunk',
+		enabled: true, app: {appId}, receiptPrefix: prefix,
+		eligible: [
+			{type: 'php-lint', match: {phpVersion: '8.4'}, image: 'php84'},
+			{type: 'js'},
+			{type: 'phpstan', match: {phpVersion: '8.4'}},
+		],
+		...options.config,
+	};
+	const raw = JSON.stringify(config);
+	const digest = createHash('sha256').update(raw).digest('hex');
+	const metadata = `v1;author=octocat;base=${baseSha};config=${digest};mode=docker;reset=none;tool=0.5.2`;
+	const passing = {
+		id: 42, name: prefix + (options.jobName ?? codingStandards), app: {id: appId},
+		head_sha: headSha, status: 'completed', conclusion: 'success', external_id: metadata,
+		html_url: 'https://github.com/woocommerce/plugin/runs/42',
+	};
+	const context = {
+		repo,
+		sha: mergeSha,
+		eventName: options.eventName ?? 'pull_request',
+		payload: {pull_request: {
+			base: {sha: baseSha, ref: 'trunk', repo: {full_name: fullName}},
+			head: {sha: headSha, repo: {full_name: options.sourceRepo ?? fullName}},
+			user: {login: 'octocat'},
+		}},
+	};
+	const calls = [];
+	const outputs = {};
+	const logs = [];
+	const github = {rest: {
+		repos: {
+			async getContent({ref, path}) {
+				calls.push(['content', ref, path]);
+				if (options.throwOnRead || options.noConfig) {
+					throw Object.assign(new Error('Cannot read file'), {status: options.noConfig ? 404 : 503});
+				}
+				if (path === 'package.json') {
+					return {data: JSON.stringify({scripts: {'test:js': options.jsScript ?? 'vitest'}})};
+				}
+				if (path === 'tools/php-stubs/composer.json') {
+					if (options.stubManifest === undefined) {
+						throw Object.assign(new Error('Missing manifest'), {status: 404});
+					}
+					return {data: JSON.stringify(options.stubManifest)};
+				}
+				return {data: ref === headSha && options.changedConfig ? raw + '\n' : raw};
+			},
+			async getCollaboratorPermissionLevel({username}) {
+				calls.push(['collaborator', username]);
+				return {data: {permission: options.permission ?? 'write'}};
+			},
+		},
+		checks: {
+			async listForRef({ref, app_id: requestedApp, filter}) {
+				calls.push(['checks', ref, requestedApp, filter]);
+				if (options.checksUnavailable) {
+					throw new Error('Checks not available to the installation');
+				}
+				const check_runs = options.checks ? options.checks(passing, metadata) : [passing];
+				return {data: {check_runs, total_count: options.totalCount ?? check_runs.length}};
+			},
+		},
+		git: {
+			async getCommit({commit_sha}) {
+				calls.push(['commit', commit_sha]);
+				const sha = options.mergeTreeDiffers && commit_sha === mergeSha ? 'd'.repeat(40) : 'e'.repeat(40);
+				return {data: {tree: {sha}}};
+			},
+		},
+	}};
+	const core = {
+		info: (message) => logs.push(['info', message]),
+		warning: (message) => logs.push(['warning', message]),
+		setOutput: (key, value) => { outputs[key] = value; },
+	};
+	return {calls, outputs, logs, run: () => lookup({context, github, core, disabled: options.disabled})};
+}
+
+test('accepts a passing receipt after reading both configs and the author permission', async () => {
+	const fixture = setup();
+	await fixture.run();
+	assert.deepEqual(JSON.parse(fixture.outputs.receipts), {
+		[codingStandards]: {substituted: true, id: 42},
+	});
+	assert.deepEqual(fixture.calls, [
+		['content', baseSha, '.github/local-ci.json'],
+		['content', headSha, '.github/local-ci.json'],
+		['collaborator', 'octocat'],
+		['checks', headSha, appId, 'all'],
+		['commit', headSha],
+		['commit', mergeSha],
+	]);
+});
+
+for (const [label, opts] of [
+	['kill switch', {disabled: '1'}],
+	['merge group', {eventName: 'merge_group'}],
+	['fork', {sourceRepo: 'somebody/plugin'}],
+	['unconfigured repo', {noConfig: true}],
+	['disabled config', {config: {enabled: false}}],
+	['config targets another repo', {config: {repository: 'somebody/plugin'}}],
+	['config changes in the PR', {changedConfig: true}],
+	['read-only author', {permission: 'read'}],
+	['metadata lookup failure', {throwOnRead: true}],
+	['checks API failure', {checksUnavailable: true}],
+	['no receipt', {checks: () => []}],
+	['head SHA mismatch', {checks: (run) => [{...run, head_sha: mergeSha}]}],
+	['unexpected App', {checks: (run) => [{...run, app: {id: 5}}]}],
+	['other author', {checks: (run, metadata) => [{...run, external_id: metadata.replace('octocat', 'somebody')}]}],
+	['different config fingerprint', {checks: (run, metadata) => [{...run, external_id: metadata.replace('config=', 'config=x')}]}],
+	['stale base', {checks: (run, metadata) => [{...run, external_id: metadata.replace(baseSha, mergeSha)}]}],
+	['PR and merge trees differ', {mergeTreeDiffers: true}],
+	['duplicated metadata fields', {checks: (run, metadata) => [{...run, external_id: metadata + ';author=octocat'}]}],
+	['unsupported job', {jobName: 'CI / E2E tests'}],
+	['config only permits PHP 8.4', {jobName: 'CI / PHP / Coding standards (PHP 7.4)'}],
+	['missing image match', {checks: (run, metadata) => [{...run, external_id: metadata.replace('docker', 'native')}]}],
+	['incomplete check page', {totalCount: 150}],
+	['newest receipt is still running', {checks: (run) => [run, {...run, id: 43, status: 'in_progress'}]}],
+	['JS coverage needs an artifact', {jobName: js, jsScript: 'vitest --coverage'}],
+	['PHPStan uses a private repository', {jobName: phpstan, stubManifest: {repositories: [{type: 'vcs'}]}}],
+]) {
+	test(`falls back to GitHub Actions for ${label}`, async () => {
+		const fixture = setup(opts);
+		await fixture.run();
+		assert.deepEqual(JSON.parse(fixture.outputs.receipts), {});
+		if (opts.disabled || opts.eventName || opts.sourceRepo) {
+			assert.deepEqual(fixture.calls, []);
+		}
+	});
+}
+
+test('a later failed receipt supersedes a passing receipt and is compared', async () => {
+	const fixture = setup({checks: (run) => [run, {...run, id: 43, conclusion: 'failure'}]});
+	await fixture.run();
+	assert.deepEqual(JSON.parse(fixture.outputs.receipts), {
+		[codingStandards]: {substituted: false, id: 43, conclusion: 'failure', kind: 'failed-receipt'},
+	});
+});
+
+test('a 100% sample rate retains the job and compares a successful receipt', async () => {
+	const fixture = setup({config: {eligible: [{type: 'php-lint', sampleRate: 100}]}});
+	await fixture.run();
+	const sampled = JSON.parse(fixture.outputs.receipts)[codingStandards];
+	assert.deepEqual(sampled, {substituted: false, id: 42, conclusion: 'success', kind: 'sample'});
+	const messages = [];
+	const core = {error: (message) => messages.push(message)};
+	await report({core, decision: sampled, ciOutcome: 'failure'});
+	assert.match(messages[0], /local-ci-parity result=mismatch local=success ci=failure/);
+});

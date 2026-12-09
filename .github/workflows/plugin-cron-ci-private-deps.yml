@@ -196,7 +196,7 @@ jobs:
             run: |
               deleted=0
               gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" || deleted=$?
-              # Older than 6 hours: longer than any run needs its cache.
+              # Older than 6 hours: past the window for Re-run failed jobs.
               gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
                 --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
                 while read -r old; do

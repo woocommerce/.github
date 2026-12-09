@@ -6,11 +6,14 @@ on:
       - composer.json
       - README.md
       - .github/workflows/plugin-pr-ci.yml
+      - .github/workflows/plugin-pr-ci-private-deps.yml
       - .github/workflows/plugin-build-zip.yml
       - .github/workflows/plugin-cron-ci.yml
       - .github/workflows/plugin-cron-qit.yml
       - .github/workflows/plugin-e2e.yml
       - .github/workflows/plugin-js-lint.yml
+      - .github/workflows/plugin-php-lint.yml
+      - .github/workflows/plugin-phpstan.yml
       - .github/workflows/plugin-phpunit.yml
       - .github/workflows/plugin-qit.yml
       - .github/workflows/plugin-prepare-qit-package.yml
@@ -18,16 +21,19 @@ on:
       - .github/workflows/plugin-release-smoke-test.yml
       - .github/workflows/plugin-release-start.yml
       - .github/workflows/plugin-release.yml
+      - .github/workflows/plugin-spell-check.yml
       - .github/workflows/validate-shared-pr-scripts.yml
       - actions/capture-qit-runtime/**
       - actions/check-changelog/**
       - actions/check-version/**
+      - actions/local-ci-receipts/**
       - actions/notify-slack/**
       - actions/plugin-release-tools/**
       - actions/qit-runtime-versions/**
       - actions/read-plugin-config/**
       - actions/read-pr-versions/**
       - actions/setup-qit-package-cli/**
+      - tests/local-ci-receipts.cjs
       - tests/qit-package-release.sh
       - tests/pr-validation.sh
       - tests/qit-runtime-versions.py
@@ -61,6 +67,8 @@ jobs:
           test "$WC_VERSION" = "${wc_expected%__default__}"
       - name: Test the shared validators
         run: bash tests/pr-validation.sh
+      - name: Test local CI receipt verification
+        run: node --test tests/local-ci-receipts.cjs
       - name: Test QIT version reporting
         run: python3 tests/qit-runtime-versions.py
       - name: Set up PHP ZIP extraction for QIT package tests

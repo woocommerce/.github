@@ -69,6 +69,13 @@ jobs:
         run: bash tests/pr-validation.sh
       - name: Test local CI receipt verification
         run: node --test tests/local-ci-receipts.cjs
+      - name: Look up receipts without a local CI config
+        id: receipts
+        uses: $/actions/local-ci-receipts
+      - name: Verify the unconfigured repo runs CI normally
+        env:
+          RECEIPTS: ${{ steps.receipts.outputs.receipts }}
+        run: test "$RECEIPTS" = '{}'
       - name: Test QIT version reporting
         run: python3 tests/qit-runtime-versions.py
       - name: Set up PHP ZIP extraction for QIT package tests

@@ -53,8 +53,9 @@ jobs:
       if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
       runs-on: ubuntu-latest
       timeout-minutes: 2
+      continue-on-error: true
       outputs:
-        receipts: ${{ steps.lookup.outputs.receipts }}
+        receipts: ${{ steps.lookup.outcome == 'success' && steps.lookup.outputs.receipts || '{}' }}
       steps:
         - name: Verify local CI receipts
           id: lookup

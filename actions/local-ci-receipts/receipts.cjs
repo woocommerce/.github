@@ -202,4 +202,4 @@ function report({core, decision, ciOutcomes = ''}) {
 	core[level](`local-ci-parity result=${result} local=${conclusion} ci=${ciOutcome} kind=${kind} receipt=${id}`);
 }
 
-module.exports = {lookup, report};
+module.exports = {lookup, report, fixedJobNames: [...fixedJobs.keys()]};

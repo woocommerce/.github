@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
-const {readFileSync} = require('node:fs');
+const {readFileSync, readdirSync} = require('node:fs');
 const {join} = require('node:path');
 const {test} = require('node:test');
-const {lookup, report} = require('../actions/local-ci-receipts/receipts.cjs');
+const {lookup, report, fixedJobNames} = require('../actions/local-ci-receipts/receipts.cjs');
 
 const appId = 4830646;
 const repo = {owner: 'woocommerce', repo: 'plugin'};
@@ -15,6 +15,8 @@ const prefix = 'local-ci/v1: ';
 const codingStandards = 'CI / PHP / Coding standards (PHP 8.4)';
 const js = 'CI / JS Linting / JavaScript';
 const phpstan = 'CI / PHPStan / phpstan';
+const isolated = 'CI / PHP / Isolated tests (PHP 8.4)';
+const spelling = 'CI / Spelling / Check for typos';
 
 function setup(options = {}) {
 	const config = {
@@ -141,6 +143,9 @@ for (const [label, opts] of [
 	['PR and merge trees differ', {mergeTreeDiffers: true}],
 	['duplicated metadata fields', {checks: (run, metadata) => [{...run, external_id: metadata + ';author=octocat'}]}],
 	['unsupported job', {jobName: 'CI / E2E tests'}],
+	['workflow lint always runs in Actions', {jobName: 'CI / Workflow lint', config: {eligible: [{type: 'workflow-lint'}]}}],
+	['the rule matches a different prefix', {config: {eligible: [{type: 'php-lint', namePrefix: 'CI / PHP / Isolated tests'}]}}],
+	['the rule excludes this job name', {config: {eligible: [{type: 'php-lint', exclude: ['Coding standards']}]}}],
 	['config only permits PHP 8.4', {jobName: 'CI / PHP / Coding standards (PHP 7.4)'}],
 	['missing image match', {checks: (run, metadata) => [{...run, external_id: metadata.replace('docker', 'native')}]}],
 	['incomplete check page', {totalCount: 150}],
@@ -175,13 +180,39 @@ for (const [label, opts] of [
 	});
 }
 
-test('a later failed receipt supersedes a passing receipt and is compared', async () => {
-	const fixture = setup({checks: (run) => [run, {...run, id: 43, conclusion: 'failure'}]});
-	await fixture.run();
-	assert.deepEqual(JSON.parse(fixture.outputs.receipts), {
-		[codingStandards]: {substituted: false, id: 43, conclusion: 'failure', kind: 'failed-receipt'},
+for (const [jobName, options] of [
+	[isolated, {config: {eligible: [{type: 'php-isolated', match: {phpVersion: '8.4'}}]}}],
+	[phpstan, {}],
+	[spelling, {config: {eligible: [{type: 'spelling'}]}}],
+]) {
+	test(`accepts a passing receipt for ${jobName}`, async () => {
+		const fixture = setup({jobName, ...options});
+		await fixture.run();
+		assert.deepEqual(JSON.parse(fixture.outputs.receipts), {
+			[jobName]: {substituted: true, id: 42},
+		});
 	});
-});
+}
+
+for (const conclusion of ['failure', 'timed_out']) {
+	test(`a later ${conclusion} receipt supersedes a passing receipt and is compared`, async () => {
+		const fixture = setup({checks: (run) => [run, {...run, id: 43, conclusion}]});
+		await fixture.run();
+		assert.deepEqual(JSON.parse(fixture.outputs.receipts), {
+			[codingStandards]: {substituted: false, id: 43, conclusion, kind: 'failed-receipt'},
+		});
+	});
+}
+
+// The first four SHA-256 bytes of the fixture head + job name are 7f8eada1,
+// which selects bucket 93. This vector is independent of the verifier.
+for (const [rate, substituted] of [[93, true], [94, false], [-1, false], [101, false], ['10', false], [2.5, false]]) {
+	test(`applies sample rate ${JSON.stringify(rate)} to the fixed bucket 93`, async () => {
+		const fixture = setup({config: {eligible: [{type: 'php-lint', sampleRate: rate}]}});
+		await fixture.run();
+		assert.equal(JSON.parse(fixture.outputs.receipts)[codingStandards]?.substituted, substituted);
+	});
+}
 
 test('a 100% sample rate retains the job and compares a successful receipt', async () => {
 	const fixture = setup({config: {eligible: [{type: 'php-lint', sampleRate: 100}]}});
@@ -218,6 +249,30 @@ const prWorkflows = ['plugin-pr-ci.yml', 'plugin-pr-ci-private-deps.yml'];
 function workflowSource(filename) {
 	return readFileSync(join(workflowDir, filename), 'utf8');
 }
+
+test('receipt names match the plugin workflows', () => {
+	const wired = new Set();
+	for (const filename of readdirSync(workflowDir)) {
+		if (!filename.startsWith('plugin-') || !filename.endsWith('.yml')) {
+			continue;
+		}
+		const names = workflowSource(filename).matchAll(/\[(?:'(CI \/ [^']+)'|format\('(CI \/ [^']+)', matrix\.php\))\]/g);
+		for (const [, fixed, matrix] of names) {
+			wired.add(fixed ?? matrix.replace('{0}', '8.4'));
+		}
+	}
+	assert.deepEqual(wired, new Set([codingStandards, isolated, js, phpstan, spelling]));
+	assert.deepEqual(new Set(fixedJobNames), new Set([js, phpstan, spelling]));
+});
+
+test('PR CI only looks up receipts on drafts without workflow changes', () => {
+	for (const filename of prWorkflows) {
+		const lookup = /^    local-ci:\n([\s\S]*?)(?=^    changes:)/m.exec(workflowSource(filename))?.[1] ?? '';
+		assert.match(lookup, /^      needs: changes$/m, filename);
+		assert.match(lookup, /^      if: .*github\.event\.pull_request\.draft == true/m, filename);
+		assert.match(lookup, /^      if: .*needs\.changes\.outputs\.workflows == 'false'/m, filename);
+	}
+});
 
 test('PR CI scopes job permissions except for the checkout-free receipt lookup', () => {
 	for (const filename of prWorkflows) {

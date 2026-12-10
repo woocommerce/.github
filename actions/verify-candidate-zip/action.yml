@@ -1,7 +1,7 @@
 name: Verify candidate ZIP
 description: Download the production ZIP artifact of the current workflow run, verify its source commit and SHA-256, and optionally unpack it and check the plugin layout. Linux runners only.
 
-# Example, for a job with `actions: read`:
+# Example:
 #
 #   - id: candidate
 #     uses: woocommerce/.github/actions/verify-candidate-zip@<commit SHA>

@@ -23,6 +23,18 @@ on:
         description: SHA-256 of the production ZIP.
         type: string
         required: true
+      wp-version:
+        description: QIT WordPress version, for example stable or rc.
+        type: string
+        default: stable
+      wc-version:
+        description: QIT WooCommerce version, for example stable or rc.
+        type: string
+        default: stable
+      require-pass:
+        description: Fail the job when a browser test fails, not only when the package is broken.
+        type: boolean
+        default: false
     secrets:
       ORG_PARTNER_USER:
         required: true
@@ -36,8 +48,9 @@ on:
         description: SHA-256 of the tested QIT package archive.
         value: ${{ jobs.prepare.outputs.sha256 }}
 
+# Same-run artifact downloads use the runner token, so contents-only callers such as Cron QIT
+# can call this workflow.
 permissions:
-  actions: read
   contents: read
 
 jobs:
@@ -93,13 +106,30 @@ jobs:
           partner-secret: ${{ secrets.ORG_PARTNER_SECRET }}
 
       - name: Run the archive against the candidate
+        id: test
         env:
           CANDIDATE_ZIP: ${{ steps.candidate.outputs.zip }}
           CANDIDATE_SHA256: ${{ inputs.sha256 }}
           PACKAGE_ARCHIVE: ${{ steps.package.outputs.archive }}
           PACKAGE_SHA256: ${{ steps.package.outputs.sha256 }}
           RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+          QIT_WP_VERSION: ${{ inputs.wp-version }}
+          QIT_WC_VERSION: ${{ inputs.wc-version }}
+          REQUIRE_PASS: ${{ inputs.require-pass }}
         run: bash "$RELEASE_TOOLS/qit-prepare.sh" test
+
+      # The reports are only for diagnosis, so a failed upload doesn't block a release.
+      - name: Upload the browser test reports
+        if: ${{ !cancelled() && steps.test.outputs.ctrf != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: qit-package-reports-${{ github.run_attempt }}
+          path: |
+            ${{ steps.test.outputs.ctrf }}
+            ${{ steps.test.outputs.blob-dir }}
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload the tested QIT archive
         id: upload

@@ -47,10 +47,11 @@ build_archive() {
 }
 
 test_archive() {
-    local package ctrf blob exit_status=0 merged expected_status result_state failed
+    local package ctrf blob exit_status=0 merged expected_status result_state failed log versions
+    local woo=${QIT_WC_VERSION:-stable}
     printf '%s  %s\n' "$PACKAGE_SHA256" "$PACKAGE_ARCHIVE" | sha256sum --check -
     printf '%s  %s\n' "$CANDIDATE_SHA256" "$CANDIDATE_ZIP" | sha256sum --check -
-    package=$(mktemp -d "$RUNNER_TEMP/qit-test.XXXXXX")
+    package=$(realpath -- "$(mktemp -d "$RUNNER_TEMP/qit-test.XXXXXX")")
 
     # Match the registry downloader, which extracts with PHP and makes .sh files executable.
     php -r '
@@ -63,8 +64,27 @@ test_archive() {
 
     ctrf=$(report_path "$package" ctrf-json)
     blob=$(report_path "$package" blob-dir)
+    log=$(mktemp "$RUNNER_TEMP/qit-run.XXXXXX")
     qit run:e2e "$PLUGIN_SLUG" --zip="$CANDIDATE_ZIP" --test-package="$package" \
-        --wp=stable --woo=stable --php=8.4 --no-interaction || exit_status=$?
+        --wp="${QIT_WP_VERSION:-stable}" --woo="$woo" --php=8.4 --no-interaction 2>&1 | tee "$log" || exit_status=$?
+    # QIT falls back to the stable WordPress when no RC is out, but stops for WooCommerce.
+    if (( exit_status != 0 )) && [[ $woo == rc ]] && grep -qF 'No WooCommerce RC version available.' "$log"; then
+        echo "::notice::No WooCommerce release candidate is available, so QIT runs the tests on the stable version."
+        woo=stable exit_status=0
+        qit run:e2e "$PLUGIN_SLUG" --zip="$CANDIDATE_ZIP" --test-package="$package" \
+            --wp="${QIT_WP_VERSION:-stable}" --woo="$woo" --php=8.4 --no-interaction || exit_status=$?
+    fi
+
+    # upload-artifact rejects '.' path segments. The package code could also write to $GITHUB_OUTPUT
+    # or replace a report with a link, so the checked paths are written last and stay in the package.
+    ctrf=$(realpath -m -- "$package/$ctrf")
+    blob=$(realpath -m -- "$package/$blob")
+    if [[ $ctrf != "$package/"* || $blob != "$package/"* ]] ||
+        [[ -n $(find "$blob" -type l -print -quit 2> /dev/null) ]]; then
+        echo "::error::The QIT reports must stay inside the package, without links." >&2
+        exit 1
+    fi
+    printf 'ctrf=%s\nblob-dir=%s\n' "$ctrf" "$blob" >> "$GITHUB_OUTPUT"
 
     expected_status=passed
     if (( exit_status != 0 )); then
@@ -74,8 +94,8 @@ test_archive() {
         ! jq -e --argjson exit "$exit_status" '
             .results.summary | .passed + .failed > 0 and
             (if $exit == 0 then .failed == 0 else .failed > 0 end)
-        ' "$package/$ctrf" > /dev/null ||
-        [[ -z $(find "$package/$blob" -type f -name '*.zip' -size +0c -print -quit) ]]; then
+        ' "$ctrf" > /dev/null ||
+        [[ -z $(find "$blob" -type f -name '*.zip' -size +0c -print -quit) ]]; then
         echo "::error::QIT must run browser tests and generate both reports." >&2
         exit 1
     fi
@@ -86,7 +106,7 @@ test_archive() {
                (.test_packages | length == 1 and .[0].path == $package)) |
         .artifacts.reports[] | select(.type == "ctrf") | .path
     ' "$QIT_HOME/last-run.json")
-    failed=$(jq -er '.results.summary.failed' "$package/$ctrf")
+    failed=$(jq -er '.results.summary.failed' "$ctrf")
     if ! jq -e --argjson failed "$failed" '
         .results.summary.failed == $failed and
         (.results.tests | (type == "array") and any(.[]; .extra.isLifecycle == true) and
@@ -96,12 +116,19 @@ test_archive() {
         exit 1
     fi
 
-    result_state=$(jq -er '.results.summary | "\(.passed) passed, \(.failed) failed, \(.skipped) skipped"' "$package/$ctrf")
-    if (( exit_status != 0 )); then
+    result_state=$(jq -er '.results.summary | "\(.passed) passed, \(.failed) failed, \(.skipped) skipped"' "$ctrf")
+    versions=$(jq -r --arg woo "$woo" '
+        "WordPress \(.environment.wordpress_version // "unknown") and WooCommerce \(.environment.woocommerce_version // $woo)"
+    ' "$QIT_HOME/last-run.json")
+    if (( exit_status != 0 )) && [[ ${REQUIRE_PASS:-false} != true ]]; then
         echo "::warning::QIT generated both reports with browser test failures. $result_state"
     fi
     printf '%s  %s\n' "$PACKAGE_SHA256" "$PACKAGE_ARCHIVE" | sha256sum --check -
-    printf 'QIT package validation for `%s/e2e` completed with %s.\n' "$PLUGIN_SLUG" "$result_state" >> "$GITHUB_STEP_SUMMARY"
+    printf 'QIT package validation for `%s/e2e` on %s completed with %s.\n' "$PLUGIN_SLUG" "$versions" "$result_state" >> "$GITHUB_STEP_SUMMARY"
+    if [[ ${REQUIRE_PASS:-false} == true ]] && (( exit_status != 0 )); then
+        echo "::error::The QIT browser tests failed. $result_state"
+        exit 1
+    fi
 }
 
 case "${1:-}" in

@@ -161,7 +161,9 @@ SMOKE_MODE=assertion-fail bash "$tools/qit-prepare.sh" test
 QIT_WP_VERSION=rc QIT_WC_VERSION=rc EXPECT_WP=rc EXPECT_WC=rc REQUIRE_PASS=true bash "$tools/qit-prepare.sh" test
 expect_failure 'browser tests failed' env SMOKE_MODE=assertion-fail REQUIRE_PASS=true bash "$tools/qit-prepare.sh" test
 # upload-artifact rejects '.' path segments in the report paths.
-! grep -E '^(ctrf|blob-dir)=.*/\./' "$GITHUB_OUTPUT"
+if grep -E '^(ctrf|blob-dir)=.*/\./' "$GITHUB_OUTPUT"; then
+    exit 1
+fi
 grep -qE '^ctrf=/.*/results/ctrf\.json$' "$GITHUB_OUTPUT"
 expect_failure 'must run browser tests' env SMOKE_MODE=setup-fail bash "$tools/qit-prepare.sh" test
 expect_failure 'must run browser tests' env SMOKE_MODE=missing-blob bash "$tools/qit-prepare.sh" test

@@ -95,7 +95,7 @@ async function collect({context, github, disabled}) {
 	const repository = `${context.repo.owner}/${context.repo.repo}`;
 	const pr = context.payload.pull_request;
 	const off = ['', '0', 'false', 'off', 'no'].includes(String(disabled ?? '').trim().toLowerCase());
-	if (!off || context.eventName !== 'pull_request' ||
+	if (!off || context.eventName !== 'pull_request' || pr?.draft !== true ||
 		pr?.head?.repo?.full_name !== repository || pr.base?.repo?.full_name !== repository) {
 		return {};
 	}

@@ -38,6 +38,7 @@ function setup(options = {}) {
 		sha: mergeSha,
 		eventName: options.eventName ?? 'pull_request',
 		payload: {pull_request: {
+			draft: options.draft ?? true,
 			base: {sha: baseSha, ref: 'trunk', repo: {full_name: fullName}},
 			head: {sha: headSha, repo: {full_name: options.sourceRepo ?? fullName}},
 			user: {login: 'octocat'},
@@ -113,6 +114,7 @@ test('accepts a passing receipt after reading both configs and the author permis
 
 for (const [label, opts] of [
 	['kill switch', {disabled: '1'}],
+	['a ready-for-review PR', {draft: false}],
 	['merge group', {eventName: 'merge_group'}],
 	['fork', {sourceRepo: 'somebody/plugin'}],
 	['unconfigured repo', {noConfig: true}],
@@ -142,7 +144,7 @@ for (const [label, opts] of [
 		const fixture = setup(opts);
 		await fixture.run();
 		assert.deepEqual(JSON.parse(fixture.outputs.receipts), {});
-		if (opts.disabled || opts.eventName || opts.sourceRepo) {
+		if (opts.disabled || opts.eventName || opts.sourceRepo || opts.draft === false) {
 			assert.deepEqual(fixture.calls, []);
 		}
 	});

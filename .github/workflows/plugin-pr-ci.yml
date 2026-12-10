@@ -25,7 +25,7 @@ on:
   workflow_call:
     inputs:
       local-ci-receipts:
-        description: Verify local CI receipts for eligible same-repository pull requests.
+        description: Verify local CI receipts for eligible same-repository draft pull requests.
         type: boolean
         default: false
       slack-channel:
@@ -46,7 +46,7 @@ jobs:
     # Keep explicit permissions on the other inline jobs.
     local-ci:
       name: Local CI receipts
-      if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+      if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository }}
       runs-on: ubuntu-latest
       timeout-minutes: 2
       continue-on-error: true

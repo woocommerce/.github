@@ -59,6 +59,7 @@ set -euo pipefail
 case "$1" in
     run:e2e)
         [[ "$*" == *"--zip=$CANDIDATE_ZIP"* ]]
+        [[ "$*" == *"--wp=${EXPECT_WP:-stable} --woo=${EXPECT_WC:-stable} "* ]]
         package=
         for argument in "$@"; do
             case "$argument" in
@@ -157,6 +158,8 @@ PACKAGE_SHA256=$(sed -n 's/^sha256=//p' "$GITHUB_OUTPUT")
 export PACKAGE_ARCHIVE PACKAGE_SHA256
 bash "$tools/qit-prepare.sh" test
 SMOKE_MODE=assertion-fail bash "$tools/qit-prepare.sh" test
+QIT_WP_VERSION=rc QIT_WC_VERSION=rc EXPECT_WP=rc EXPECT_WC=rc REQUIRE_PASS=true bash "$tools/qit-prepare.sh" test
+expect_failure 'browser tests failed' env SMOKE_MODE=assertion-fail REQUIRE_PASS=true bash "$tools/qit-prepare.sh" test
 expect_failure 'must run browser tests' env SMOKE_MODE=setup-fail bash "$tools/qit-prepare.sh" test
 expect_failure 'must run browser tests' env SMOKE_MODE=missing-blob bash "$tools/qit-prepare.sh" test
 expect_failure 'successful lifecycle phases' env SMOKE_MODE=teardown-fail bash "$tools/qit-prepare.sh" test

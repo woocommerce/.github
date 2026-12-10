@@ -63,8 +63,9 @@ test_archive() {
 
     ctrf=$(report_path "$package" ctrf-json)
     blob=$(report_path "$package" blob-dir)
+    printf 'ctrf=%s\nblob-dir=%s\n' "$package/$ctrf" "$package/$blob" >> "$GITHUB_OUTPUT"
     qit run:e2e "$PLUGIN_SLUG" --zip="$CANDIDATE_ZIP" --test-package="$package" \
-        --wp=stable --woo=stable --php=8.4 --no-interaction || exit_status=$?
+        --wp="${QIT_WP_VERSION:-stable}" --woo="${QIT_WC_VERSION:-stable}" --php=8.4 --no-interaction || exit_status=$?
 
     expected_status=passed
     if (( exit_status != 0 )); then
@@ -102,6 +103,10 @@ test_archive() {
     fi
     printf '%s  %s\n' "$PACKAGE_SHA256" "$PACKAGE_ARCHIVE" | sha256sum --check -
     printf 'QIT package validation for `%s/e2e` completed with %s.\n' "$PLUGIN_SLUG" "$result_state" >> "$GITHUB_STEP_SUMMARY"
+    if [[ ${REQUIRE_PASS:-false} == true ]] && (( exit_status != 0 )); then
+        echo "::error::The QIT browser tests failed. $result_state"
+        exit 1
+    fi
 }
 
 case "${1:-}" in

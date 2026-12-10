@@ -23,6 +23,18 @@ on:
         description: SHA-256 of the production ZIP.
         type: string
         required: true
+      wp-version:
+        description: QIT WordPress version, for example stable or rc.
+        type: string
+        default: stable
+      wc-version:
+        description: QIT WooCommerce version, for example stable or rc.
+        type: string
+        default: stable
+      require-pass:
+        description: Fail the job when a browser test fails, not only when the package is broken.
+        type: boolean
+        default: false
     secrets:
       ORG_PARTNER_USER:
         required: true
@@ -93,13 +105,27 @@ jobs:
           partner-secret: ${{ secrets.ORG_PARTNER_SECRET }}
 
       - name: Run the archive against the candidate
+        id: test
         env:
           CANDIDATE_ZIP: ${{ steps.candidate.outputs.zip }}
           CANDIDATE_SHA256: ${{ inputs.sha256 }}
           PACKAGE_ARCHIVE: ${{ steps.package.outputs.archive }}
           PACKAGE_SHA256: ${{ steps.package.outputs.sha256 }}
           RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+          QIT_WP_VERSION: ${{ inputs.wp-version }}
+          QIT_WC_VERSION: ${{ inputs.wc-version }}
+          REQUIRE_PASS: ${{ inputs.require-pass }}
         run: bash "$RELEASE_TOOLS/qit-prepare.sh" test
+
+      - name: Upload the browser test reports
+        if: ${{ !cancelled() && steps.test.outputs.ctrf != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: qit-package-reports-${{ github.run_attempt }}
+          path: |
+            ${{ steps.test.outputs.ctrf }}
+            ${{ steps.test.outputs.blob-dir }}
+          if-no-files-found: ignore
 
       - name: Upload the tested QIT archive
         id: upload

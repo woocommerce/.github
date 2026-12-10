@@ -119,3 +119,7 @@ The release checkout must provide `tests/qit/build.cjs`. The builder prints the 
 The preparation job builds from the pinned release commit and tests an extraction of the archive against the verified production ZIP. It records browser assertion failures in the job summary. The package must run browser tests, complete its setup and teardown, and generate both reports. The existing release checks still gate deployment.
 
 The final job downloads the tested archive after WooCommerce.com confirms the release and the release PR is merged. It verifies the package published under the plugin version, then promotes the same bytes to `:latest` if WooCommerce.com still offers that version. Use **Re-run failed jobs** to retry the upload from the tested artifact. A numbered package with a different checksum fails the retry.
+
+## Running QIT E2E packages in Cron QIT
+
+Set `with.test-package: true` on the caller's `plugin-cron-qit.yml` job and grant the job `actions: read` and `contents: read`. The schedule builds the package from the scheduled commit, not the published one, so the specs match the tested ZIP. It runs the package on the WordPress and WooCommerce release candidates. A browser test failure fails the run and the Slack message. The Playwright reports are uploaded as an artifact.

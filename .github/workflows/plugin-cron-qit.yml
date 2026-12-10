@@ -1,7 +1,8 @@
 name: Cron QIT
 
 # The plugin's weekly QIT run on the WordPress and WooCommerce release candidates, with the full
-# set of QIT tests, and a Slack message with the outcome and resolved core compatibility versions.
+# set of QIT tests, optionally the plugin's own QIT E2E test package, and a Slack message with
+# the outcome and resolved core compatibility versions.
 # Plugins without config.woo.capabilities.qit skip it. The caller keeps the schedule.
 #
 #   qit:
@@ -23,6 +24,11 @@ on:
         required: false
       # Enable the private QIT action from a private WooCommerce repository.
       use-qit-action:
+        type: boolean
+        default: false
+      # Run the plugin's own QIT E2E test package (tests/qit/build.cjs) on the release candidates.
+      # The caller's job must grant `actions: read`.
+      test-package:
         type: boolean
         default: false
     secrets:
@@ -87,9 +93,30 @@ jobs:
           test-malware: ${{ 'true' }}
           test-api-fuzz: ${{ fromJSON(needs.config.outputs.json).qit.apiFuzz && 'true' || 'false' }}
 
+    qit-package:
+        if: ${{ !cancelled() && inputs.test-package && needs.build_project.result == 'success' }}
+        name: QIT test package
+        needs: build_project
+        permissions:
+          actions: read
+          contents: read
+        uses: ./.github/workflows/plugin-prepare-qit-package.yml
+        with:
+          slug: ${{ needs.build_project.outputs.slug }}
+          checkout-ref: ${{ github.sha }}
+          artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+          source-sha: ${{ needs.build_project.outputs.source-sha }}
+          sha256: ${{ needs.build_project.outputs.sha256 }}
+          wp-version: 'rc'
+          wc-version: 'rc'
+          require-pass: true
+        secrets:
+          ORG_PARTNER_USER: ${{ secrets.ORG_PARTNER_USER }}
+          ORG_PARTNER_SECRET: ${{ secrets.ORG_PARTNER_SECRET }}
+
     notify:
         if: ${{ !cancelled() && (failure() || needs.qit-tests.result == 'success') }}
-        needs: qit-tests
+        needs: [qit-tests, qit-package]
         name: Notify Slack
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -115,15 +142,15 @@ jobs:
             - uses: $/actions/notify-slack
               with:
                   slack-channel: ${{ inputs.slack-channel }}
-                  status: ${{ needs.qit-tests.result == 'success' && 'success' || 'failure' }}
+                  status: ${{ needs.qit-tests.result == 'success' && needs.qit-package.result != 'failure' && 'success' || 'failure' }}
                   message: >-
                     Scheduled workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}>
-                    ${{ needs.qit-tests.result == 'success' && 'passed.' || 'failed. You can find the results in the artifacts section.' }}
+                    ${{ needs.qit-tests.result == 'success' && needs.qit-package.result != 'failure' && 'passed.' || 'failed. You can find the results in the artifacts section.' }}
                     ${{ steps.versions.outputs.summary && format('QIT runtime versions were {0}.', steps.versions.outputs.summary) || 'QIT runtime versions were unavailable.' }}
 
     handle-cancelled:
         if: ${{ cancelled() }}
-        needs: qit-tests
+        needs: [qit-tests, qit-package]
         name: Handle cancellation
         runs-on: ubuntu-latest
         timeout-minutes: 5

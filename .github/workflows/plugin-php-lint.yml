@@ -71,6 +71,7 @@ jobs:
           composer-cache: ${{ inputs.checkout-ref == '' }}
 
       - name: Validate Composer manifest and lockfile
+        id: validate
         if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)].substituted != true }}
         run: composer validate --no-check-all --no-check-publish
 
@@ -88,12 +89,14 @@ jobs:
 
       # The repository's PHP gate: syntax, PHPCS (baseline or changed lines) and any compatibility checks.
       - name: Run PHP checks
+        id: checks
         if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)].substituted != true }}
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: composer check:php
 
       - name: Run repository PHP checks
+        id: hook
         if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)].substituted != true && hashFiles('bin/hooks/php-lint.sh') != '' }}
         run: bash bin/hooks/php-lint.sh
 
@@ -103,7 +106,7 @@ jobs:
         uses: $/actions/local-ci-receipts
         with:
           decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)]) }}
-          ci-outcome: ${{ job.status }}
+          ci-outcomes: ${{ format('{0},{1},{2}', steps.validate.outcome, steps.checks.outcome, steps.hook.outcome) }}
 
   # One job per PHP version in config.woo.phpLint.isolatedPhp.
   php-isolated-tests:
@@ -137,6 +140,7 @@ jobs:
         run: composer install --prefer-dist --no-progress --no-ansi --no-interaction --optimize-autoloader
 
       - name: Run isolated PHP tests
+        id: tests
         if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Isolated tests (PHP {0})', matrix.php)].substituted != true }}
         run: composer run test:php:isolated
 
@@ -146,4 +150,4 @@ jobs:
         uses: $/actions/local-ci-receipts
         with:
           decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Isolated tests (PHP {0})', matrix.php)]) }}
-          ci-outcome: ${{ job.status }}
+          ci-outcomes: ${{ steps.tests.outcome }}

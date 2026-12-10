@@ -16,8 +16,8 @@ inputs:
   decision:
     description: When set, report this job's decision instead of looking up receipts.
     required: false
-  ci-outcome:
-    description: The GitHub Actions job status to compare with the receipt.
+  ci-outcomes:
+    description: Comma-separated outcomes of the check steps to compare with the receipt.
     required: false
 
 outputs:
@@ -50,9 +50,9 @@ runs:
       env:
         RECEIPT_SCRIPT: ${{ github.action_path }}/receipts.cjs
         LOCAL_CI_DECISION: ${{ inputs.decision }}
-        LOCAL_CI_OUTCOME: ${{ inputs.ci-outcome }}
+        LOCAL_CI_OUTCOMES: ${{ inputs.ci-outcomes }}
       with:
         script: |
           require(process.env.RECEIPT_SCRIPT).report({
-            core, decision: JSON.parse(process.env.LOCAL_CI_DECISION), ciOutcome: process.env.LOCAL_CI_OUTCOME,
+            core, decision: JSON.parse(process.env.LOCAL_CI_DECISION), ciOutcomes: process.env.LOCAL_CI_OUTCOMES,
           });

@@ -65,14 +65,17 @@ jobs:
       # ESLint runs once, here: setup-node's ESLint problem matcher turns its output into
       # annotations, on fork pull requests too.
       - name: Run JavaScript checks
+        id: checks
         if: ${{ fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'].substituted != true && inputs.frontend }}
         run: pnpm run check:js
 
       - name: Lint Markdown documentation
+        id: docs
         if: ${{ fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'].substituted != true && inputs.docs }}
         run: pnpm run lint:md:docs
 
       - name: Run JavaScript unit tests
+        id: tests
         if: ${{ fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'].substituted != true && inputs.frontend && fromJSON(steps.config.outputs.json).capabilities.jsTests }}
         run: pnpm run test:js
 
@@ -100,4 +103,4 @@ jobs:
         uses: $/actions/local-ci-receipts
         with:
           decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript']) }}
-          ci-outcome: ${{ job.status }}
+          ci-outcomes: ${{ format('{0},{1},{2}', steps.checks.outcome, steps.docs.outcome, steps.tests.outcome) }}

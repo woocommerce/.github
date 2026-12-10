@@ -188,7 +188,7 @@ test('a 100% sample rate retains the job and compares a successful receipt', asy
 	assert.deepEqual(sampled, {substituted: false, id: 42, conclusion: 'success', kind: 'sample'});
 	const messages = [];
 	const core = {error: (message) => messages.push(message)};
-	await report({core, decision: sampled, ciOutcome: 'failure'});
+	await report({core, decision: sampled, ciOutcomes: 'failure,skipped'});
 	assert.match(messages[0], /local-ci-parity result=mismatch local=success ci=failure/);
 });
 
@@ -196,8 +196,16 @@ test('reports matching and unfinished Actions jobs as notices', () => {
 	const decision = {substituted: false, id: 42, conclusion: 'success', kind: 'sample'};
 	const messages = [];
 	const core = {notice: (message) => messages.push(message)};
-	report({core, decision, ciOutcome: 'success'});
-	report({core, decision, ciOutcome: 'cancelled'});
+	report({core, decision, ciOutcomes: 'success,skipped,success'});
+	report({core, decision, ciOutcomes: 'success,cancelled'});
 	assert.match(messages[0], /result=agree local=success ci=success/);
 	assert.match(messages[1], /result=inconclusive local=success ci=cancelled/);
+});
+
+test('a setup failure leaves the checks inconclusive', () => {
+	const decision = {substituted: false, id: 42, conclusion: 'success', kind: 'sample'};
+	const messages = [];
+	const core = {notice: (message) => messages.push(message)};
+	report({core, decision, ciOutcomes: 'skipped,skipped,skipped'});
+	assert.match(messages[0], /result=inconclusive local=success ci=skipped/);
 });

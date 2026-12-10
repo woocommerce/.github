@@ -46,7 +46,9 @@ jobs:
     # Keep explicit permissions on the other inline jobs.
     local-ci:
       name: Local CI receipts
-      if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository }}
+      needs: changes
+      # Exercise the entire Actions workflow after changes to its inputs.
+      if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.workflows == 'false' }}
       runs-on: ubuntu-latest
       timeout-minutes: 2
       continue-on-error: true
@@ -158,7 +160,7 @@ jobs:
 
     actionlint:
       name: Workflow lint
-      needs: [changes, local-ci]
+      needs: changes
       if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.workflows == 'true' }}
       runs-on: ubuntu-latest
       timeout-minutes: 5
@@ -171,16 +173,7 @@ jobs:
             persist-credentials: false
 
         - name: Lint workflows
-          if: ${{ fromJSON(needs.local-ci.outputs.receipts || '{}')['CI / Workflow lint'].substituted != true }}
           uses: $/actions/actionlint
-
-        - name: Report local CI
-          if: ${{ always() && fromJSON(needs.local-ci.outputs.receipts || '{}')['CI / Workflow lint'] != null }}
-          continue-on-error: true
-          uses: $/actions/local-ci-receipts
-          with:
-            decision: ${{ toJSON(fromJSON(needs.local-ci.outputs.receipts || '{}')['CI / Workflow lint']) }}
-            ci-outcome: ${{ job.status }}
 
     # The jobs below run only for ready-for-review PRs.
 

@@ -13,7 +13,6 @@ const fixedJobs = new Map([
 	[js, {type: 'js'}],
 	[phpstan, {type: 'phpstan', phpVersion: '8.4'}],
 	['CI / Spelling / Check for typos', {type: 'spelling'}],
-	['CI / Workflow lint', {type: 'workflow-lint'}],
 ]);
 
 function jobSpec(name) {

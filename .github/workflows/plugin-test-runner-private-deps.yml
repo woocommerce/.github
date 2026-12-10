@@ -210,7 +210,7 @@ jobs:
     # Deletes this run's private dependencies cache once the suites are done, whatever happened to
     # them, and any that earlier runs left behind. Without it a cache stays until GitHub evicts it, and a
     # run on the default branch leaves it open to every branch's runs.
-    # Fails when this run's cache can't be deleted, which the Slack message reports.
+    # Fails when this run's cache can't be deleted, so a leftover shows. Not part of the results below.
     deps-cleanup:
         name: Delete private dependencies
         needs: [deps, php-tests, integration-tests, e2e-tests]
@@ -240,14 +240,13 @@ jobs:
           always() &&
           needs.config.result == 'success' &&
           (needs.deps.result == 'success' || needs.deps.result == 'skipped') &&
-          (needs.deps-cleanup.result == 'success' || needs.deps-cleanup.result == 'skipped') &&
           (needs.build_project.result == 'success' || needs.build_project.result == 'skipped') &&
           (needs.plugin-check.result == 'success' || needs.plugin-check.result == 'skipped') &&
           (needs.qit-tests.result == 'success' || needs.qit-tests.result == 'skipped') &&
           (needs.e2e-tests.result == 'success' || needs.e2e-tests.result == 'skipped') &&
           (needs.php-tests.result == 'success' || needs.php-tests.result == 'skipped') &&
           (needs.integration-tests.result == 'success' || needs.integration-tests.result == 'skipped')
-        needs: [config, build_project, plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps, deps-cleanup]
+        needs: [config, build_project, plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps]
         name: Handle success
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -263,7 +262,7 @@ jobs:
 
     handle-cancelled:
         if: cancelled()
-        needs: [plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps, deps-cleanup]
+        needs: [plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps]
         name: Handle cancellation
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -279,7 +278,7 @@ jobs:
 
     handle-error:
         if: failure()
-        needs: [plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps, deps-cleanup]
+        needs: [plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps]
         name: Handle failure
         runs-on: ubuntu-latest
         timeout-minutes: 5

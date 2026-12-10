@@ -118,8 +118,10 @@ jobs:
           REQUIRE_PASS: ${{ inputs.require-pass }}
         run: bash "$RELEASE_TOOLS/qit-prepare.sh" test
 
+      # The reports are only for diagnosis, so a failed upload doesn't block a release.
       - name: Upload the browser test reports
         if: ${{ !cancelled() && steps.test.outputs.ctrf != '' }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: qit-package-reports-${{ github.run_attempt }}
@@ -127,6 +129,7 @@ jobs:
             ${{ steps.test.outputs.ctrf }}
             ${{ steps.test.outputs.blob-dir }}
           if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload the tested QIT archive
         id: upload

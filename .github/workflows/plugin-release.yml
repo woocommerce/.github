@@ -222,7 +222,6 @@ jobs:
         name: Prepare QIT test package
         needs: [check-versions, build_project]
         permissions:
-          actions: read
           contents: read
         uses: ./.github/workflows/plugin-prepare-qit-package.yml
         with:

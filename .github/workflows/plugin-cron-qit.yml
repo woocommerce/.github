@@ -92,8 +92,9 @@ jobs:
           test-malware: ${{ 'true' }}
           test-api-fuzz: ${{ fromJSON(needs.config.outputs.json).qit.apiFuzz && 'true' || 'false' }}
 
+    # A manual run tests only the default branch: the package code runs next to the QIT credentials.
     qit-package:
-        if: ${{ !cancelled() && inputs.test-package && needs.build_project.result == 'success' }}
+        if: ${{ !cancelled() && inputs.test-package && needs.build_project.result == 'success' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
         name: QIT test package
         needs: build_project
         uses: ./.github/workflows/plugin-prepare-qit-package.yml
@@ -138,10 +139,10 @@ jobs:
             - uses: $/actions/notify-slack
               with:
                   slack-channel: ${{ inputs.slack-channel }}
-                  status: ${{ needs.qit-tests.result == 'success' && needs.qit-package.result != 'failure' && 'success' || 'failure' }}
+                  status: ${{ needs.qit-tests.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.qit-package.result) && 'success' || 'failure' }}
                   message: >-
                     Scheduled workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}>
-                    ${{ needs.qit-tests.result == 'success' && needs.qit-package.result != 'failure' && 'passed.' || 'failed. You can find the results in the artifacts section.' }}
+                    ${{ needs.qit-tests.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.qit-package.result) && 'passed.' || 'failed. You can find the results in the artifacts section.' }}
                     ${{ steps.versions.outputs.summary && format('QIT runtime versions were {0}.', steps.versions.outputs.summary) || 'QIT runtime versions were unavailable.' }}
 
     handle-cancelled:

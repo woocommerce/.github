@@ -108,7 +108,7 @@ jobs:
           decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)]) }}
           ci-outcomes: >-
             ${{ format('{0},{1},{2}', steps.validate.outcome, steps.checks.outcome,
-              hashFiles('bin/hooks/php-lint.sh') == '' && 'not-applicable' || steps.hook.outcome) }}
+              steps.hook.outcome == 'skipped' && hashFiles('bin/hooks/php-lint.sh') == '' && 'not-applicable' || steps.hook.outcome) }}
 
   # One job per PHP version in config.woo.phpLint.isolatedPhp.
   php-isolated-tests:

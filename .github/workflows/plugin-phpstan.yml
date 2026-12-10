@@ -68,5 +68,5 @@ jobs:
           decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)['CI / PHPStan / phpstan']) }}
           ci-outcomes: >-
             ${{ format('{0},{1}',
-              hashFiles('tools/php-stubs/vendor/woocommerce/php-stubs/check-pins.php') == '' && 'not-applicable' || steps.pins.outcome,
+              steps.pins.outcome == 'skipped' && hashFiles('tools/php-stubs/vendor/woocommerce/php-stubs/check-pins.php') == '' && 'not-applicable' || steps.pins.outcome,
               steps.analysis.outcome) }}

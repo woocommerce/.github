@@ -42,7 +42,7 @@ A receipt must come from the Woo Local CI Checks App and match the job, config, 
 
 Keep your branch up to date with the PR base before recording receipts. Actions runs the check when the receipt's base SHA differs from the event's base SHA or the PR head tree differs from the tree Actions checks out.
 
-Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitutions on new runs. Set a rule's `sampleRate` to the percentage of passing receipts to rerun in CI and compare. Keep the JS job out of the config's eligibility rules if the job publishes coverage. The verifier also recognizes `--coverage` on `test:js`. PHPStan with private stubs stays in Actions.
+Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitutions. Trigger a fresh PR workflow run and verify that the affected checks run in Actions. Reruns can retain the original workflow inputs, and rerunning only failed jobs can reuse the previous receipt decision. A new run also picks up changes to `enabled` in the base branch config. Set a rule's `sampleRate` to the percentage of passing receipts to rerun in CI and compare. Keep the JS job out of the config's eligibility rules if the job publishes coverage. The verifier also recognizes `--coverage` on `test:js`. PHPStan with private stubs stays in Actions.
 
 To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` from the plugin caller. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.
 

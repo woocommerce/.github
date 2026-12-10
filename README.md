@@ -122,4 +122,4 @@ The final job downloads the tested archive after WooCommerce.com confirms the re
 
 ## Running QIT E2E packages in Cron QIT
 
-Set `with.test-package: true` on the caller's `plugin-cron-qit.yml` job and grant the job `actions: read` and `contents: read`. The schedule builds the package from the scheduled commit, not the published one, so the specs match the tested ZIP. It runs the package on the WordPress and WooCommerce release candidates. A browser test failure fails the run and the Slack message. The Playwright reports are uploaded as an artifact.
+Set `with.test-package: true` on the caller's `plugin-cron-qit.yml` job. The schedule builds the package from the scheduled commit, not the published one, so the specs match the tested ZIP. It runs the package on the WordPress and WooCommerce release candidates. A browser test failure fails the run and the Slack message. The Playwright reports are uploaded as an artifact.

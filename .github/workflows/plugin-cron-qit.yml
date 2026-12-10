@@ -27,7 +27,6 @@ on:
         type: boolean
         default: false
       # Run the plugin's own QIT E2E test package (tests/qit/build.cjs) on the release candidates.
-      # The caller's job must grant `actions: read`.
       test-package:
         type: boolean
         default: false
@@ -97,9 +96,6 @@ jobs:
         if: ${{ !cancelled() && inputs.test-package && needs.build_project.result == 'success' }}
         name: QIT test package
         needs: build_project
-        permissions:
-          actions: read
-          contents: read
         uses: ./.github/workflows/plugin-prepare-qit-package.yml
         with:
           slug: ${{ needs.build_project.outputs.slug }}

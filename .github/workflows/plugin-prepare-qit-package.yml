@@ -48,8 +48,9 @@ on:
         description: SHA-256 of the tested QIT package archive.
         value: ${{ jobs.prepare.outputs.sha256 }}
 
+# Same-run artifact downloads use the runner token, so contents-only callers such as Cron QIT
+# can call this workflow.
 permissions:
-  actions: read
   contents: read
 
 jobs:

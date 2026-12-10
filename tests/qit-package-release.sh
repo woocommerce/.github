@@ -168,10 +168,10 @@ export PACKAGE_ARCHIVE PACKAGE_SHA256
 bash "$tools/qit-prepare.sh" test
 SMOKE_MODE=assertion-fail bash "$tools/qit-prepare.sh" test
 QIT_WP_VERSION=rc QIT_WC_VERSION=rc EXPECT_WP=rc EXPECT_WC=rc REQUIRE_PASS=true bash "$tools/qit-prepare.sh" test
-# Without a WooCommerce RC, the tests run on the stable version.
+# Without a WooCommerce RC, the tests run on the WooCommerce nightly build.
 : > "$GITHUB_STEP_SUMMARY"
-NO_WC_RC=true QIT_WP_VERSION=rc QIT_WC_VERSION=rc EXPECT_WP=rc EXPECT_WC=stable REQUIRE_PASS=true bash "$tools/qit-prepare.sh" test
-grep -qF 'WooCommerce stable completed with 1 passed' "$GITHUB_STEP_SUMMARY"
+NO_WC_RC=true QIT_WP_VERSION=rc QIT_WC_VERSION=rc EXPECT_WP=rc EXPECT_WC=nightly REQUIRE_PASS=true bash "$tools/qit-prepare.sh" test
+grep -qF 'WooCommerce nightly completed with 1 passed' "$GITHUB_STEP_SUMMARY"
 expect_failure 'browser tests failed' env SMOKE_MODE=assertion-fail REQUIRE_PASS=true GITHUB_OUTPUT="$fixture/fail-outputs" bash "$tools/qit-prepare.sh" test
 # A failed run still gets normalized report paths, written after the package code ran, for the upload step.
 package_dir=$(sed -n 's|^ctrf=\(/.*\)/results/ctrf\.json$|\1|p' "$fixture/fail-outputs")

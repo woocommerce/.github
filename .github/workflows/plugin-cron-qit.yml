@@ -26,7 +26,8 @@ on:
       use-qit-action:
         type: boolean
         default: false
-      # Run the plugin's own QIT E2E test package (tests/qit/build.cjs) on the release candidates.
+      # Run the plugin's own QIT E2E test package (tests/qit/build.cjs) on the release candidates,
+      # or on the WooCommerce nightly build when no WooCommerce release candidate is out.
       test-package:
         type: boolean
         default: false

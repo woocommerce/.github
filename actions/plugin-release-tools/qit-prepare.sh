@@ -69,8 +69,8 @@ test_archive() {
         --wp="${QIT_WP_VERSION:-stable}" --woo="$woo" --php=8.4 --no-interaction 2>&1 | tee "$log" || exit_status=$?
     # QIT falls back to the stable WordPress when no RC is out, but stops for WooCommerce.
     if (( exit_status != 0 )) && [[ $woo == rc ]] && grep -qF 'No WooCommerce RC version available.' "$log"; then
-        echo "::notice::No WooCommerce release candidate is available, so QIT runs the tests on the stable version."
-        woo=stable exit_status=0
+        echo "::notice::No WooCommerce release candidate is available, so QIT runs the tests on the WooCommerce nightly build."
+        woo=nightly exit_status=0
         qit run:e2e "$PLUGIN_SLUG" --zip="$CANDIDATE_ZIP" --test-package="$package" \
             --wp="${QIT_WP_VERSION:-stable}" --woo="$woo" --php=8.4 --no-interaction || exit_status=$?
     fi

@@ -93,12 +93,13 @@ function decide(config, digest, pr, runs) {
 async function collect({context, github, disabled, frontend, privatePhpstan}) {
 	const repository = `${context.repo.owner}/${context.repo.repo}`;
 	const pr = context.payload.pull_request;
-	const off = ['', '0', 'false', 'off', 'no'].includes(String(disabled ?? '').trim().toLowerCase());
-	if (!off || context.eventName !== 'pull_request' || pr?.draft !== true ||
+	const receiptsAllowed = ['', '0', 'false', 'off', 'no'].includes(String(disabled ?? '').trim().toLowerCase());
+	if (!receiptsAllowed || context.eventName !== 'pull_request' || pr?.draft !== true ||
 		pr?.head?.repo?.full_name !== repository || pr.base?.repo?.full_name !== repository) {
 		return {};
 	}
 
+	// Bound the whole lookup, including sequential reads.
 	const request = {signal: AbortSignal.timeout(20_000)};
 	const params = {...context.repo, request};
 	const rawFile = async (path, ref) => {

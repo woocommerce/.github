@@ -40,13 +40,22 @@ runs:
   using: composite
   steps:
     - name: Restore the private dependencies
+      id: restore
       if: inputs.cache-key != ''
       # The path and actions/cache version the broker's workflow saved it with: a cache matches only then.
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         key: ${{ inputs.cache-key }}
         path: ${{ runner.temp }}/private-dependencies
-        fail-on-cache-miss: true
+
+    # The cleanup job deletes the cache when the run ends, except a failed pull request run's for 6 hours.
+    # A job rerun after that finds no cache: say how to rerun instead of failing on the cache miss.
+    - name: Check the private dependencies
+      if: steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        echo "::error::This run's private dependencies cache is gone, so the files can't be restored. Rerun the workflow with Re-run all jobs, which downloads them again."
+        exit 1
 
     - name: Unpack private plugins
       shell: bash

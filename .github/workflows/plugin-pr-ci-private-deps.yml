@@ -65,6 +65,7 @@ jobs:
           with:
             disabled: ${{ vars.LOCAL_CI_RECEIPTS_DISABLED }}
             frontend: ${{ needs.changes.outputs.frontend != 'false' }}
+            private-phpstan: 'true'
 
     # Detect which kinds of files changed so each check runs only when its
     # inputs change. A workflow change counts as every kind of change, so CI

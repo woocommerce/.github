@@ -90,7 +90,7 @@ function decide(config, digest, pr, runs) {
 	return decisions;
 }
 
-async function collect({context, github, disabled, frontend}) {
+async function collect({context, github, disabled, frontend, privatePhpstan}) {
 	const repository = `${context.repo.owner}/${context.repo.repo}`;
 	const pr = context.payload.pull_request;
 	const off = ['', '0', 'false', 'off', 'no'].includes(String(disabled ?? '').trim().toLowerCase());
@@ -138,6 +138,9 @@ async function collect({context, github, disabled, frontend}) {
 	}
 
 	const decisions = decide(config, createHash('sha256').update(base).digest('hex'), pr, data.check_runs);
+	if (privatePhpstan) {
+		delete decisions[phpstan];
+	}
 	if (Object.keys(decisions).length === 0) {
 		return decisions;
 	}
@@ -170,10 +173,10 @@ async function collect({context, github, disabled, frontend}) {
 	return decisions;
 }
 
-async function lookup({context, github, core, disabled, frontend = true}) {
+async function lookup({context, github, core, disabled, frontend = true, privatePhpstan = false}) {
 	let decisions = {};
 	try {
-		decisions = await collect({context, github, disabled, frontend});
+		decisions = await collect({context, github, disabled, frontend, privatePhpstan});
 	} catch (error) {
 		core.warning(`Local CI receipt lookup failed. Running normally. ${error.message}`);
 	}

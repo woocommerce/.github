@@ -99,7 +99,7 @@ function setup(options = {}) {
 		warning: (message) => logs.push(['warning', message]),
 		setOutput: (key, value) => { outputs[key] = value; },
 	};
-	return {calls, outputs, logs, run: () => lookup({context, github, core, disabled: options.disabled, frontend: options.frontend})};
+	return {calls, outputs, logs, run: () => lookup({context, github, core, disabled: options.disabled, frontend: options.frontend, privatePhpstan: options.privatePhpstan})};
 }
 
 test('accepts a passing receipt after reading both configs and the author permission', async () => {
@@ -146,6 +146,7 @@ for (const [label, opts] of [
 	['JS tests declare coverage', {jobName: js, jsCoverage: true}],
 	['JS tests have no coverage declaration', {jobName: js}],
 	['JS tests have a non-boolean coverage declaration', {jobName: js, jsCoverage: 'false'}],
+	['private-deps CI owns PHPStan even without private stubs', {jobName: phpstan, privatePhpstan: true}],
 	['PHPStan uses a private repository', {jobName: phpstan, stubManifest: {repositories: [{type: 'vcs'}]}}],
 ]) {
 	test(`falls back to GitHub Actions for ${label}`, async () => {

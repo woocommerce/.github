@@ -5,6 +5,10 @@ inputs:
   disabled:
     description: Value of the LOCAL_CI_RECEIPTS_DISABLED repository variable.
     required: false
+  frontend:
+    description: Whether the PR runs frontend checks in the shared JavaScript job.
+    required: false
+    default: 'true'
   decision:
     description: When set, report this job's decision instead of looking up receipts.
     required: false
@@ -27,10 +31,12 @@ runs:
       env:
         RECEIPT_SCRIPT: ${{ github.action_path }}/receipts.cjs
         LOCAL_CI_DISABLED: ${{ inputs.disabled }}
+        LOCAL_CI_FRONTEND: ${{ inputs.frontend }}
       with:
         script: |
           await require(process.env.RECEIPT_SCRIPT).lookup({
             github, context, core, disabled: process.env.LOCAL_CI_DISABLED,
+            frontend: process.env.LOCAL_CI_FRONTEND !== 'false',
           });
     - name: Report local CI
       if: inputs.decision != ''

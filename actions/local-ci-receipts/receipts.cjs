@@ -90,7 +90,7 @@ function decide(config, digest, pr, runs) {
 	return decisions;
 }
 
-async function collect({context, github, disabled}) {
+async function collect({context, github, disabled, frontend}) {
 	const repository = `${context.repo.owner}/${context.repo.repo}`;
 	const pr = context.payload.pull_request;
 	const off = ['', '0', 'false', 'off', 'no'].includes(String(disabled ?? '').trim().toLowerCase());
@@ -150,10 +150,13 @@ async function collect({context, github, disabled}) {
 		return {};
 	}
 
-	if (decisions[js]) {
+	if (decisions[js] && frontend) {
 		const packageJson = JSON.parse(await rawFile('package.json', context.sha));
-		// The receipt carries logs, so Actions must still produce JS coverage when requested.
-		if (!packageJson || /(?:^|\s)--coverage(?:\s|=|\.|$)/.test(packageJson.scripts?.['test:js'] || '')) {
+		const config = packageJson?.config;
+		// Docs-only jobs never run tests. Frontend suites may publish coverage
+		// even when their test script doesn't opt in on the command line.
+		const runsTests = config?.woo?.capabilities?.jsTests === true;
+		if (!packageJson || (runsTests && config?.wooLocalCi?.jsCoverage !== false)) {
 			delete decisions[js];
 		}
 	}
@@ -167,10 +170,10 @@ async function collect({context, github, disabled}) {
 	return decisions;
 }
 
-async function lookup({context, github, core, disabled}) {
+async function lookup({context, github, core, disabled, frontend = true}) {
 	let decisions = {};
 	try {
-		decisions = await collect({context, github, disabled});
+		decisions = await collect({context, github, disabled, frontend});
 	} catch (error) {
 		core.warning(`Local CI receipt lookup failed. Running normally. ${error.message}`);
 	}

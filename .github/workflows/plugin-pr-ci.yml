@@ -14,8 +14,10 @@ name: Pull request CI
 #       contents: read
 #       actions: read
 #       pull-requests: read
+#       checks: read
 #     uses: woocommerce/.github/.github/workflows/plugin-pr-ci.yml@<commit SHA>
 #     with:
+#       local-ci-receipts: true
 #       slack-channel: '#team-ci'
 #     secrets:
 #       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}

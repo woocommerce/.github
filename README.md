@@ -34,9 +34,13 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 ### Local CI receipts
 
-Both shared PR workflows support `gh local-ci`. To opt in, set `with.local-ci-receipts: true`, grant the caller's CI job `checks: read`, and add an enabled `.github/local-ci.json` on the plugin's base branch. Require independent server checks before opting in.
+Both shared PR workflows support `gh local-ci` on same-repository draft pull requests. Give the caller job the display name `CI`, set `with.local-ci-receipts: true`, grant it `checks: read`, and add an enabled `.github/local-ci.json` on the plugin's base branch.
 
-The shared workflow verifies receipts on same-repository pull requests. The receipt must name the configured job, come from the Woo Local CI Checks App, and match the PR's author, head commit, base commit, and config. Actions runs normally when it cannot verify a receipt or the PR head and Actions checkout differ. The individual check contexts and aggregate verdict still report as usual.
+Require the caller's aggregate `Required checks` job and run PR CI on `ready_for_review`. Draft runs fail that required check. Marking the PR ready runs the applicable jobs in Actions with no substitutions. A change to the workflow inputs also runs the applicable jobs in Actions.
+
+A receipt must come from the Woo Local CI Checks App and match the job, config, PR head commit, and PR base commit. The App identifies the publisher application. The client supplies the claimed author, so the verifier trusts authorized App users with write access to the repository. It checks that the claim names the PR author and that the author still has write access. GitHub Actions provides the independent check before merge.
+
+Keep your branch up to date with the PR base before recording receipts. Actions runs the check when the receipt's base SHA differs from the event's base SHA or the PR head tree differs from the tree Actions checks out.
 
 Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitutions on new runs. Set a rule's `sampleRate` to the percentage of passing receipts to rerun in CI and compare. Keep the JS job out of the config's eligibility rules if the job publishes coverage. The verifier also recognizes `--coverage` on `test:js`. PHPStan with private stubs stays in Actions.
 

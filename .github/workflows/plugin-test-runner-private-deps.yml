@@ -1,0 +1,280 @@
+name: Test Runner (private dependencies)
+
+# The plugin's on-demand test run: PHPUnit and the integration suite, the production ZIP, Plugin
+# Check, QIT and E2E on the requested WordPress, WooCommerce and PHP versions. The caller keeps
+# the `workflow_dispatch` inputs (WooCommerce core dispatches it by file name with them) and the
+# `run-name`, and passes every input on. Private PHPUnit and E2E plugins come from the broker.
+#
+#   tests:
+#     name: Tests
+#     permissions:
+#       contents: read
+#       actions: write
+#       id-token: write
+#     uses: woocommerce/.github/.github/workflows/plugin-test-runner-private-deps.yml@<commit SHA>
+#     with:
+#       wp-version: ${{ inputs.wp-version }}
+#       slack-channel: '#team-ci'
+#       ...
+#     secrets:
+#       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+#       ...
+
+on:
+  workflow_call:
+    inputs:
+      slack-channel:
+        description: Slack destination. Leave blank to skip notifications.
+        type: string
+        required: false
+      # Enable the private QIT action for synchronous runs without extra options.
+      use-qit-action:
+        type: boolean
+        default: false
+      # `latest`, `stable`, `rc`, `nightly` (WooCommerce) or an exact version.
+      wp-version:
+        type: string
+        required: true
+      wc-version:
+        type: string
+        required: true
+      php-version:
+        type: string
+        required: true
+      # One of the caller's choices: `E2E Tests`, `Unit Tests`, `Plugin Check`, `All` or `None`.
+      extension-tests:
+        type: string
+        required: true
+      # One of the caller's QIT choices; each test runs when the choice names it.
+      qit-tests:
+        type: string
+        required: true
+      qit-wait:
+        type: boolean
+        required: true
+      # Extra options for the `qit` command, like `--optional_features=hpos`.
+      options:
+        type: string
+        required: true
+    secrets:
+      # QIT partner credentials.
+      ORG_PARTNER_USER:
+        required: false
+      ORG_PARTNER_SECRET:
+        required: false
+      # Slack webhook for callers that set slack-channel.
+      SLACK_WEBHOOK_URL:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+
+    config:
+        name: Read plugin metadata
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+          json: ${{ steps.config.outputs.json }}
+        steps:
+          - name: Read config.woo
+            id: config
+            uses: $/actions/read-plugin-config
+
+    # QIT-only and Plugin Check runs do not need the broker. Download only when a selected
+    # PHPUnit or E2E job has private plugins to restore.
+    deps:
+        name: Private dependencies
+        needs: config
+        if: >-
+          ${{ inputs.wp-version != 'rc' && inputs.wc-version != 'rc' && (
+            ((contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'Unit')) &&
+              (fromJSON(needs.config.outputs.json).capabilities.phpunit || fromJSON(needs.config.outputs.json).capabilities.integration) &&
+              fromJSON(needs.config.outputs.json).privatePlugins[0]) ||
+            ((contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'E2E')) &&
+              fromJSON(needs.config.outputs.json).capabilities.e2e && fromJSON(needs.config.outputs.json).e2e.privatePlugins)
+          ) }}
+        permissions:
+          id-token: write
+        uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@1ac1d296d3f6dd3611bf950d8f6c392c6dd1208d # v1.0.1
+
+    # WordPress and WooCommerce: `latest` and `stable` run the default version, `rc` skips this job (QIT covers it), and an exact version (e.g. 10.3.0-rc.1) or WooCommerce `nightly` is installed as given. PHP: config.woo.phpunit.phpInput decides whether it replaces the suite's own versions.
+    php-tests:
+        if: ${{ !failure() && !cancelled() && fromJSON(needs.config.outputs.json).capabilities.phpunit && inputs.wp-version != 'rc' && inputs.wc-version != 'rc' && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'Unit')) }}
+        name: PHP
+        needs: [config, deps]
+        uses: ./.github/workflows/plugin-phpunit-private-deps.yml
+        with:
+          wp-version: ${{ inputs.wp-version != 'latest' && inputs.wp-version != 'stable' && inputs.wp-version || '' }}
+          wc-version: ${{ inputs.wc-version != 'latest' && inputs.wc-version != 'stable' && inputs.wc-version || '' }}
+          php-version: ${{ inputs.php-version }}
+          trusted-plugins: true
+          private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+    integration-tests:
+        if: ${{ !failure() && !cancelled() && fromJSON(needs.config.outputs.json).capabilities.integration && inputs.wp-version != 'rc' && inputs.wc-version != 'rc' && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'Unit')) }}
+        name: PHP integration
+        needs: [config, deps]
+        uses: ./.github/workflows/plugin-phpunit-private-deps.yml
+        with:
+          suite: integration
+          wp-version: ${{ inputs.wp-version != 'latest' && inputs.wp-version != 'stable' && inputs.wp-version || '' }}
+          wc-version: ${{ inputs.wc-version != 'latest' && inputs.wc-version != 'stable' && inputs.wc-version || '' }}
+          php-version: ${{ inputs.php-version }}
+          trusted-plugins: true
+          private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+    build_project:
+        if: ${{ (inputs.qit-tests != 'None' && fromJSON(needs.config.outputs.json).capabilities.qit) || (fromJSON(needs.config.outputs.json).capabilities.e2e && inputs.wp-version != 'rc' && inputs.wc-version != 'rc' && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'E2E'))) || (fromJSON(needs.config.outputs.json).capabilities.pluginCheck && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'Plugin Check'))) }}
+        name: Package
+        needs: config
+        uses: ./.github/workflows/plugin-build-zip.yml
+        with:
+          qit-derivative: ${{ contains(inputs.qit-tests, 'Security') || contains(inputs.qit-tests, 'Compatibility') }}
+
+    plugin-check:
+        if: ${{ fromJSON(needs.config.outputs.json).capabilities.pluginCheck && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'Plugin Check')) }}
+        name: Plugin Check
+        needs: [config, build_project]
+        permissions:
+          contents: read
+          actions: read
+        uses: ./.github/workflows/plugin-check.yml
+        with:
+          artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+          source-sha: ${{ needs.build_project.outputs.source-sha }}
+          expected-source-sha: ${{ github.sha }}
+          sha256: ${{ needs.build_project.outputs.sha256 }}
+
+    qit-tests:
+        if: ${{ inputs.qit-tests != 'None' && fromJSON(needs.config.outputs.json).capabilities.qit }}
+        name: QIT
+        needs: [config, build_project]
+        uses: ./.github/workflows/plugin-qit.yml
+        with:
+          extension: ${{ fromJSON(needs.config.outputs.json).qit.extension }}
+          use-qit-action: ${{ inputs.use-qit-action }}
+          plugins: ${{ fromJSON(needs.config.outputs.json).qit.plugins }}
+          artifact: 'acceptance-test-zip'
+          derivative: ${{ fromJSON(needs.config.outputs.json).qit.derivativeExclude != '' && 'qit-derivative' || '' }}
+          timeout-minutes: ${{ fromJSON(needs.config.outputs.json).qit.timeoutMinutes }}
+          wp-version: ${{ inputs.wp-version == 'latest' && 'stable' || inputs.wp-version }}
+          wc-version: ${{ inputs.wc-version == 'latest' && 'stable' || inputs.wc-version }}
+          php-version: ${{ inputs.php-version }}
+          test-activation: ${{ contains(inputs.qit-tests, 'Activation') && 'true' || 'false' }}
+          test-security: ${{ contains(inputs.qit-tests, 'Security') && 'true' || 'false' }}
+          test-phpcompatibility: ${{ contains(inputs.qit-tests, 'Compatibility') && 'true' || 'false' }}
+          test-phpstan: ${{ contains(inputs.qit-tests, 'PHPStan') && 'true' || 'false' }}
+          test-woo-api: ${{ contains(inputs.qit-tests, 'API') && 'true' || 'false' }}
+          test-woo-e2e: ${{ contains(inputs.qit-tests, 'WooCommerce E2E') && 'true' || 'false' }}
+          test-malware: ${{ contains(inputs.qit-tests, 'Malware') && 'true' || 'false' }}
+          test-validation: ${{ contains(inputs.qit-tests, 'Validation') && 'true' || 'false' }}
+          test-plugin-check: ${{ contains(inputs.qit-tests, 'dotOrg') && 'true' || 'false' }}
+          test-api-fuzz: ${{ contains(inputs.qit-tests, 'fuzzing') && fromJSON(needs.config.outputs.json).qit.apiFuzz && 'true' || 'false' }}
+          options: ${{ inputs.options }}
+          wait: ${{ inputs.qit-wait }}
+        secrets:
+          ORG_PARTNER_USER: ${{ secrets.ORG_PARTNER_USER }}
+          ORG_PARTNER_SECRET: ${{ secrets.ORG_PARTNER_SECRET }}
+
+    # WordPress and WooCommerce: `latest` and `stable` run the default version, `rc` skips this job (QIT covers it), and an exact version (e.g. 10.3.0-rc.1) or WooCommerce `nightly` is installed as given. PHP: empty keeps the default version, anything else replaces it.
+    e2e-tests:
+        if: ${{ !failure() && !cancelled() && fromJSON(needs.config.outputs.json).capabilities.e2e && inputs.wp-version != 'rc' && inputs.wc-version != 'rc' && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'E2E')) }}
+        name: E2E tests
+        needs: [config, build_project, deps]
+        permissions:
+          contents: read
+          actions: read
+        uses: ./.github/workflows/plugin-e2e-private-deps.yml
+        with:
+          artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+          source-sha: ${{ needs.build_project.outputs.source-sha }}
+          sha256: ${{ needs.build_project.outputs.sha256 }}
+          wp-version: ${{ inputs.wp-version != 'latest' && inputs.wp-version != 'stable' && inputs.wp-version || '' }}
+          wc-version: ${{ inputs.wc-version != 'latest' && inputs.wc-version != 'stable' && inputs.wc-version || '' }}
+          php-version: ${{ inputs.php-version }}
+          trusted-plugins: true
+          private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+    deps-cleanup:
+        name: Delete private dependencies
+        needs: [deps, php-tests, integration-tests, e2e-tests]
+        if: ${{ always() && needs.deps.outputs.cache-key != '' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+          actions: write
+        steps:
+          - shell: bash
+            env:
+              GH_TOKEN: ${{ github.token }}
+              KEY: ${{ needs.deps.outputs.cache-key }}
+            run: |
+              deleted=0
+              gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" || deleted=$?
+              # Older than 6 hours: past the window for Re-run failed jobs.
+              gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
+                --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
+                while read -r old; do
+                  gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
+                done || echo "::warning::Couldn't list old caches to delete."
+              exit "$deleted"
+
+    handle-success:
+        if: |
+          always() &&
+          needs.config.result == 'success' &&
+          (needs.deps.result == 'success' || needs.deps.result == 'skipped') &&
+          (needs.deps-cleanup.result == 'success' || needs.deps-cleanup.result == 'skipped') &&
+          (needs.build_project.result == 'success' || needs.build_project.result == 'skipped') &&
+          (needs.plugin-check.result == 'success' || needs.plugin-check.result == 'skipped') &&
+          (needs.qit-tests.result == 'success' || needs.qit-tests.result == 'skipped') &&
+          (needs.e2e-tests.result == 'success' || needs.e2e-tests.result == 'skipped') &&
+          (needs.php-tests.result == 'success' || needs.php-tests.result == 'skipped') &&
+          (needs.integration-tests.result == 'success' || needs.integration-tests.result == 'skipped')
+        needs: [config, build_project, plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps, deps-cleanup]
+        name: Handle success
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions: {}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        steps:
+          - uses: $/actions/notify-slack
+            with:
+                slack-channel: ${{ inputs.slack-channel }}
+                status: success
+                message: "Test Runner Workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}> passed."
+
+    handle-cancelled:
+        if: cancelled()
+        needs: [plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps, deps-cleanup]
+        name: Handle cancellation
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions: {}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        steps:
+          - uses: $/actions/notify-slack
+            with:
+                slack-channel: ${{ inputs.slack-channel }}
+                status: cancelled
+                message: "Test Runner Workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}> cancelled."
+
+    handle-error:
+        if: failure()
+        needs: [plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps, deps-cleanup]
+        name: Handle failure
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions: {}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        steps:
+          - uses: $/actions/notify-slack
+            with:
+                slack-channel: ${{ inputs.slack-channel }}
+                status: failure
+                message: "Test Runner Workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}> failed."

@@ -78,7 +78,7 @@ function decide(config, digest, pr, runs) {
 		if (comparable.includes(run.conclusion)) {
 			decisions[name] = {substituted: false, id: run.id, conclusion: run.conclusion, kind: 'failed-receipt'};
 		} else if (run.conclusion === 'success') {
-			// Use the same deterministic sample as the core consumer.
+			// Match core's deterministic bucket. The CLI requires an integer rate.
 			const bucket = createHash('sha256').update(pr.head.sha + name).digest().readUInt32BE(0) % 100;
 			const rate = rule.sampleRate ?? 0;
 			const sample = !Number.isInteger(rate) || rate < 0 || rate > 100 || bucket < rate;

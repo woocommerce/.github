@@ -42,7 +42,9 @@ A receipt must come from the Woo Local CI Checks App and match the job, config, 
 
 Keep your branch up to date with the PR base before recording receipts. Actions runs the check when the receipt's base SHA differs from the event's base SHA or the PR head tree differs from the tree Actions checks out.
 
-Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitutions. Trigger a fresh PR workflow run and verify that the affected checks run in Actions. Reruns can retain the original workflow inputs, and rerunning only failed jobs can reuse the previous receipt decision. A new run also picks up changes to `enabled` in the base branch config. Set a rule's `sampleRate` to the percentage of passing receipts to rerun in CI and compare.
+Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitutions. Trigger a fresh PR workflow run and verify that the affected checks run in Actions. Reruns can retain the original workflow inputs, and rerunning only failed jobs can reuse the previous receipt decision. A new run also picks up changes to `enabled` in the base branch config.
+
+Set a rule's `sampleRate` to an integer from 0 to 100. Actions reruns that percentage of jobs with passing receipts and compares the results. The sample bucket is deterministic and predictable from the PR head and job name. Use it to measure whether local and Actions results agree.
 
 Markdown-only JavaScript jobs can use a receipt. A job that runs frontend unit tests can use a receipt only when `package.json` sets `config.wooLocalCi.jsCoverage` to `false`. Set it only for suites that produce no coverage report. Other frontend test jobs run in Actions and can upload the report. PHPStan runs in Actions for the private-dependencies workflow and for stubs from a custom Composer repository.
 

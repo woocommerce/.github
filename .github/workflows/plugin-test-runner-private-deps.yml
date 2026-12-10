@@ -207,6 +207,10 @@ jobs:
           trusted-plugins: true
           private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
 
+    # Deletes this run's private dependencies cache once the suites are done, whatever happened to
+    # them, and any that earlier runs left behind. Without it a cache stays until GitHub evicts it, and a
+    # run on the default branch leaves it open to every branch's runs.
+    # Fails when this run's cache can't be deleted, which the Slack message reports.
     deps-cleanup:
         name: Delete private dependencies
         needs: [deps, php-tests, integration-tests, e2e-tests]

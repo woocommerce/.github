@@ -284,13 +284,14 @@ test('PR CI only looks up receipts on drafts without workflow changes', () => {
 
 test('PR CI scopes job permissions except for the checkout-free receipt lookup', () => {
 	for (const filename of prWorkflows) {
-		const source = workflowSource(filename);
-		const jobs = source.split(/^jobs:\s*$/m)[1];
-		// The shared PR workflows indent job keys four spaces and job properties six.
-		const blocks = jobs?.split(/^    ([\w-]+):\s*$/m) ?? [];
-		assert.ok(blocks.includes('local-ci'), `Expected job blocks in ${filename}`);
+		const jobs = workflowSource(filename).split(/^jobs:\s*$/m)[1] ?? '';
+		// Treat every non-comment line at the job indentation as a job key.
+		assert.match(jobs, /^    local-ci:[ \t]*(?:#.*)?$/m, filename);
+		const blocks = jobs.split(/^    ([^#\s].*)$/m);
 		for (let i = 1; i < blocks.length; i += 2) {
-			const [name, body] = [blocks[i], blocks[i + 1]];
+			const [, name] = /^([\w-]+):[ \t]*(?:#.*)?$/.exec(blocks[i]) ?? [];
+			assert.ok(name, `${filename}: unexpected job declaration ${blocks[i]}`);
+			const body = blocks[i + 1];
 			if (name === 'local-ci') {
 				const actions = [...body.matchAll(/^\s+uses: (\S+)/gm)].map((match) => match[1]);
 				assert.deepEqual(actions, ['$/actions/local-ci-receipts']);

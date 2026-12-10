@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
 const {test} = require('node:test');
 const {lookup, report} = require('../actions/local-ci-receipts/receipts.cjs');
 
@@ -208,4 +210,32 @@ test('a setup failure leaves the checks inconclusive', () => {
 	const core = {notice: (message) => messages.push(message)};
 	report({core, decision, ciOutcomes: 'skipped,skipped,skipped'});
 	assert.match(messages[0], /result=inconclusive local=success ci=skipped/);
+});
+
+const workflowDir = join(__dirname, '../.github/workflows');
+const prWorkflows = ['plugin-pr-ci.yml', 'plugin-pr-ci-private-deps.yml'];
+
+function workflowSource(filename) {
+	return readFileSync(join(workflowDir, filename), 'utf8');
+}
+
+test('PR CI scopes job permissions except for the checkout-free receipt lookup', () => {
+	for (const filename of prWorkflows) {
+		const source = workflowSource(filename);
+		const jobs = source.split(/^jobs:\s*$/m)[1];
+		// The shared PR workflows indent job keys four spaces and job properties six.
+		const blocks = jobs?.split(/^    ([\w-]+):\s*$/m) ?? [];
+		assert.ok(blocks.includes('local-ci'), `Expected job blocks in ${filename}`);
+		for (let i = 1; i < blocks.length; i += 2) {
+			const [name, body] = [blocks[i], blocks[i + 1]];
+			if (name === 'local-ci') {
+				const actions = [...body.matchAll(/^\s+uses: (\S+)/gm)].map((match) => match[1]);
+				assert.deepEqual(actions, ['$/actions/local-ci-receipts']);
+				assert.doesNotMatch(body, /^\s+(?:- )?run:/m);
+			} else if (!/^      permissions:/m.test(body)) {
+				const nested = /^      uses: \.\/\.github\/workflows\/([\w.-]+)/m.exec(body);
+				assert.ok(nested && /^permissions:/m.test(workflowSource(nested[1])), `${filename}: ${name} inherits caller permissions`);
+			}
+		}
+	}
 });

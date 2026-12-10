@@ -63,7 +63,8 @@ test_archive() {
 
     ctrf=$(report_path "$package" ctrf-json)
     blob=$(report_path "$package" blob-dir)
-    printf 'ctrf=%s\nblob-dir=%s\n' "$package/$ctrf" "$package/$blob" >> "$GITHUB_OUTPUT"
+    # upload-artifact rejects '.' path segments, and the manifest paths may start with './'.
+    printf 'ctrf=%s\nblob-dir=%s\n' "$package/${ctrf#./}" "$package/${blob#./}" >> "$GITHUB_OUTPUT"
     qit run:e2e "$PLUGIN_SLUG" --zip="$CANDIDATE_ZIP" --test-package="$package" \
         --wp="${QIT_WP_VERSION:-stable}" --woo="${QIT_WC_VERSION:-stable}" --php=8.4 --no-interaction || exit_status=$?
 

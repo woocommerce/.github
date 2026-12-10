@@ -77,21 +77,31 @@ jobs:
         timeout-minutes: 5
         outputs:
           json: ${{ steps.config.outputs.json }}
+          php-deps: ${{ steps.php-deps.outputs.needed }}
         steps:
           - name: Read config.woo
             id: config
             uses: $/actions/read-plugin-config
+          # Whether an enabled PHP suite has a plugin from the broker: wordpress.org plugins don't
+          # use the cache, and an entry only for a disabled suite isn't unpacked.
+          - name: Check the PHP suites' private plugins
+            id: php-deps
+            env:
+              CONFIG: ${{ steps.config.outputs.json }}
+            run: |
+              jq -r '.capabilities as $c | [.privatePlugins[]? | select(.source != "wordpress.org") | .suites[]?
+                | select((. == "unit" and $c.phpunit) or (. == "integration" and $c.integration))]
+                | "needed=\(length > 0)"' <<< "$CONFIG" >> "$GITHUB_OUTPUT"
 
     # QIT-only and Plugin Check runs do not need the broker. Download only when a selected
-    # PHPUnit or E2E job has private plugins to restore.
+    # PHPUnit or E2E job has private plugins from the broker to restore.
     deps:
         name: Private dependencies
         needs: config
         if: >-
           ${{ inputs.wp-version != 'rc' && inputs.wc-version != 'rc' && (
             ((contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'Unit')) &&
-              (fromJSON(needs.config.outputs.json).capabilities.phpunit || fromJSON(needs.config.outputs.json).capabilities.integration) &&
-              fromJSON(needs.config.outputs.json).privatePlugins[0]) ||
+              needs.config.outputs.php-deps == 'true') ||
             ((contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'E2E')) &&
               fromJSON(needs.config.outputs.json).capabilities.e2e && fromJSON(needs.config.outputs.json).e2e.privatePlugins)
           ) }}

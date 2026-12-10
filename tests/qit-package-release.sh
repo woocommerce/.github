@@ -38,7 +38,7 @@ cat > tests/qit/build.cjs <<'MOCK'
 const fs = require( 'node:fs' );
 const path = require( 'node:path' );
 const stage = fs.mkdtempSync( path.join( process.env.TMPDIR, 'fixture-' ) );
-const results = { 'ctrf-json': './results/ctrf.json', 'blob-dir': './results/blob' };
+const results = { 'ctrf-json': '././results/./ctrf.json', 'blob-dir': './results/blob' };
 if ( process.env.OMIT_BLOB === 'true' ) {
     delete results['blob-dir'];
 }
@@ -59,6 +59,10 @@ set -euo pipefail
 case "$1" in
     run:e2e)
         [[ "$*" == *"--zip=$CANDIDATE_ZIP"* ]]
+        if [[ ${NO_WC_RC:-false} == true && "$*" == *" --woo=rc "* ]]; then
+            printf 'In VersionResolver.php line 18:\n  No WooCommerce RC version available.\n' >&2
+            exit 1
+        fi
         [[ "$*" == *"--wp=${EXPECT_WP:-stable} --woo=${EXPECT_WC:-stable} "* ]]
         package=
         for argument in "$@"; do
@@ -84,6 +88,11 @@ case "$1" in
         if [[ ${SMOKE_MODE:-pass} != missing-blob ]]; then
             (cd "$package" && zip -q results/blob/report.zip qit-test.json)
         fi
+        if [[ ${SMOKE_MODE:-pass} == linked-report ]]; then
+            ln -s "$QIT_HOME" "$package/results/blob/home"
+        fi
+        # Package code can write step outputs too.
+        printf 'blob-dir=%s\n' "$QIT_HOME" >> "$GITHUB_OUTPUT"
         merged="$QIT_HOME/merged.json"
         jq -n --argjson failed "$failed" --arg lifecycle "$lifecycle" --arg mode "${SMOKE_MODE:-pass}" '
             {results: {summary: {$failed}, tests: [{status: $lifecycle, extra: {isLifecycle: ($mode != "missing-lifecycle")}}]}}
@@ -159,12 +168,16 @@ export PACKAGE_ARCHIVE PACKAGE_SHA256
 bash "$tools/qit-prepare.sh" test
 SMOKE_MODE=assertion-fail bash "$tools/qit-prepare.sh" test
 QIT_WP_VERSION=rc QIT_WC_VERSION=rc EXPECT_WP=rc EXPECT_WC=rc REQUIRE_PASS=true bash "$tools/qit-prepare.sh" test
-expect_failure 'browser tests failed' env SMOKE_MODE=assertion-fail REQUIRE_PASS=true bash "$tools/qit-prepare.sh" test
-# upload-artifact rejects '.' path segments in the report paths.
-if grep -E '^(ctrf|blob-dir)=.*/\./' "$GITHUB_OUTPUT"; then
-    exit 1
-fi
-grep -qE '^ctrf=/.*/results/ctrf\.json$' "$GITHUB_OUTPUT"
+# Without a WooCommerce RC, the tests run on the stable version.
+: > "$GITHUB_STEP_SUMMARY"
+NO_WC_RC=true QIT_WP_VERSION=rc QIT_WC_VERSION=rc EXPECT_WP=rc EXPECT_WC=stable REQUIRE_PASS=true bash "$tools/qit-prepare.sh" test
+grep -qF 'WooCommerce stable completed with 1 passed' "$GITHUB_STEP_SUMMARY"
+expect_failure 'browser tests failed' env SMOKE_MODE=assertion-fail REQUIRE_PASS=true GITHUB_OUTPUT="$fixture/fail-outputs" bash "$tools/qit-prepare.sh" test
+# A failed run still gets normalized report paths, written after the package code ran, for the upload step.
+package_dir=$(sed -n 's|^ctrf=\(/.*\)/results/ctrf\.json$|\1|p' "$fixture/fail-outputs")
+[[ $package_dir == "$RUNNER_TEMP"/qit-test.* ]]
+[[ $(sed -n 's/^blob-dir=//p' "$fixture/fail-outputs" | tail -n 1) == "$package_dir/results/blob" ]]
+expect_failure 'stay inside the package' env SMOKE_MODE=linked-report bash "$tools/qit-prepare.sh" test
 expect_failure 'must run browser tests' env SMOKE_MODE=setup-fail bash "$tools/qit-prepare.sh" test
 expect_failure 'must run browser tests' env SMOKE_MODE=missing-blob bash "$tools/qit-prepare.sh" test
 expect_failure 'successful lifecycle phases' env SMOKE_MODE=teardown-fail bash "$tools/qit-prepare.sh" test

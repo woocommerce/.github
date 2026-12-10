@@ -103,4 +103,8 @@ jobs:
         uses: $/actions/local-ci-receipts
         with:
           decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript']) }}
-          ci-outcomes: ${{ format('{0},{1},{2}', steps.checks.outcome, steps.docs.outcome, steps.tests.outcome) }}
+          ci-outcomes: >-
+            ${{ format('{0},{1},{2}',
+              !inputs.frontend && 'not-applicable' || steps.checks.outcome,
+              !inputs.docs && 'not-applicable' || steps.docs.outcome,
+              (!inputs.frontend || !fromJSON(steps.config.outputs.json || '{}').capabilities.jsTests) && 'not-applicable' || steps.tests.outcome) }}

@@ -193,8 +193,9 @@ function report({core, decision, ciOutcomes = ''}) {
 		core.info(`Using verified local CI receipt ${id}.`);
 		return;
 	}
-	const outcomes = ciOutcomes.split(',');
-	const ciOutcome = ['failure', 'cancelled', 'success'].find((outcome) => outcomes.includes(outcome)) || 'skipped';
+	const outcomes = ciOutcomes.split(',').filter((outcome) => outcome !== 'not-applicable');
+	const ciOutcome = ['failure', 'cancelled'].find((outcome) => outcomes.includes(outcome)) ||
+		(outcomes.length > 0 && outcomes.every((outcome) => outcome === 'success') ? 'success' : 'skipped');
 	const completed = ['success', 'failure'].includes(ciOutcome);
 	const localPassed = conclusion === 'success';
 	const agrees = localPassed === (ciOutcome === 'success');

@@ -229,7 +229,7 @@ test('reports matching and unfinished Actions jobs as notices', () => {
 	const decision = {substituted: false, id: 42, conclusion: 'success', kind: 'sample'};
 	const messages = [];
 	const core = {notice: (message) => messages.push(message)};
-	report({core, decision, ciOutcomes: 'success,skipped,success'});
+	report({core, decision, ciOutcomes: 'success,not-applicable,success'});
 	report({core, decision, ciOutcomes: 'success,cancelled'});
 	assert.match(messages[0], /result=agree local=success ci=success/);
 	assert.match(messages[1], /result=inconclusive local=success ci=cancelled/);
@@ -240,6 +240,14 @@ test('a setup failure leaves the checks inconclusive', () => {
 	const messages = [];
 	const core = {notice: (message) => messages.push(message)};
 	report({core, decision, ciOutcomes: 'skipped,skipped,skipped'});
+	assert.match(messages[0], /result=inconclusive local=success ci=skipped/);
+});
+
+test('a successful check and a skipped required check are inconclusive', () => {
+	const decision = {substituted: false, id: 42, conclusion: 'success', kind: 'sample'};
+	const messages = [];
+	const core = {notice: (message) => messages.push(message)};
+	report({core, decision, ciOutcomes: 'success,skipped,not-applicable'});
 	assert.match(messages[0], /result=inconclusive local=success ci=skipped/);
 });
 

@@ -17,7 +17,7 @@ inputs:
     description: When set, report this job's decision instead of looking up receipts.
     required: false
   ci-outcomes:
-    description: Comma-separated outcomes of the check steps to compare with the receipt.
+    description: Comma-separated check outcomes. Use not-applicable only for optional checks that did not apply.
     required: false
 
 outputs:

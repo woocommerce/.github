@@ -8,7 +8,7 @@ Plugin repositories keep the event triggers, required checks, and repository set
 | --- | --- | --- |
 | `ci.yml` | Pull request | `plugin-pr-ci.yml` |
 | `ci-cron.yml` and `ci-cron-qit.yml` | Schedule or manual dispatch | `plugin-cron-ci.yml` and `plugin-cron-qit.yml` |
-| `manual-ci.yml` | Manual dispatch | `plugin-test-runner.yml` |
+| `manual-ci.yml` | Manual dispatch | `plugin-test-runner.yml` or `plugin-test-runner-private-deps.yml` |
 | `release-start.yml` | Manual dispatch | `plugin-release-start.yml` |
 | `ci-release-smoke-test.yml` | Release branch push | `plugin-release-smoke-test.yml` |
 | `ci-release.yml` | Manual dispatch | `plugin-release.yml` |
@@ -29,6 +29,8 @@ Plugin repositories keep the event triggers, required checks, and repository set
 - When PHPStan, the integration suite or E2E fails in a pull request run, rerun it with **Re-run failed jobs** within 6 hours: the run keeps its private dependencies cache for that. Rerun anything else with **Re-run all jobs**.
 
 `plugin-cron-ci-private-deps.yml` does the same for `plugin-cron-ci.yml`, for PHPStan, PHPUnit, the integration suite and E2E. Its PHPUnit and integration legs include the `scheduledOnly` ones, so list the plugin versions those pin too. Grant the `cron` job `id-token: write` and `actions: write`, and stop passing it `ORG_DOWNLOADS`. Move both callers together: once `tools/php-stubs` uses the `path` repository, the plain cron workflow's PHPStan can't install the stubs. Rerun a failed cron run with **Re-run all jobs**: its cache is deleted when it ends.
+
+`plugin-test-runner-private-deps.yml` is the broker-backed manual Test Runner. Keep the existing dispatch inputs and run name, give the `tests` job `contents: read`, `id-token: write`, and `actions: write`, and remove its `ORG_DOWNLOADS` mapping. The runner downloads private dependencies for the selected PHP or E2E jobs and deletes their cache after the tests. QIT-only and Plugin Check runs do not call the broker. List the unit suite's private plugins in `.github/a8c-apps.json` too: PR CI's unit suite doesn't use the broker, so a repo onboarded only for PR CI may list just its integration and E2E plugins. If the consumer sets `downloadWorkflows`, keep `Automattic/a8c-workflows/.github/workflows/private-dependencies.yml` in it. Use **Re-run all jobs** to retry a manual run that used the broker.
 
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 

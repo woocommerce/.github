@@ -704,7 +704,7 @@ jobs:
 
     handle-error:
         if: ${{ failure() && needs.check-versions.outputs.release_version != '' && (needs.merge-release.result != 'success' || needs.prepare-qit-package.result == 'failure' || needs.publish-qit-package.result == 'failure') }}
-        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package ]
+        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package, deps-cleanup ]
         name: Handle failure
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -717,7 +717,7 @@ jobs:
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: failure
-                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* failed."
+                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* failed.${{ needs.deps-cleanup.result == 'failure' && ' Private dependency cache cleanup failed. See the cleanup job.' || '' }}"
 
           - uses: $/actions/notify-slack
             if: needs.merge-release.result == 'success'

@@ -1,0 +1,21 @@
+name: Check trunk CI results
+description: Require every applicable check to pass on the pushed commit.
+
+inputs:
+  results:
+    description: Job results and plugin config from the workflow's needs context.
+    required: true
+  private-dependencies:
+    description: Whether the workflow downloads and deletes private dependencies.
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Check the run results
+      shell: bash
+      env:
+        CHECK_RESULTS: ${{ github.action_path }}/check-results.cjs
+        CI_RESULTS: ${{ inputs.results }}
+        CI_PRIVATE_DEPS: ${{ inputs.private-dependencies }}
+      run: node "$CHECK_RESULTS"

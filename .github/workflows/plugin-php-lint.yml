@@ -20,6 +20,10 @@ on:
         default: ''
       checkout-ref:
         type: string
+      base-ref:
+        description: Previous branch commit for changed-line checks on a push.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -92,8 +96,14 @@ jobs:
         id: checks
         if: ${{ fromJSON(inputs.local-ci-decisions)[format('CI / PHP / Coding standards (PHP {0})', matrix.php)].substituted != true }}
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: composer check:php
+          BASE_REF: ${{ inputs.base-ref || github.event.pull_request.base.sha }}
+          PUSH_BASE_REF: ${{ inputs.base-ref }}
+        run: |
+          if [[ -n "$PUSH_BASE_REF" ]] && ! git cat-file -e "$PUSH_BASE_REF^{commit}"; then
+            echo '::error::The previous branch commit is unavailable.'
+            exit 1
+          fi
+          composer check:php
 
       - name: Run repository PHP checks
         id: hook

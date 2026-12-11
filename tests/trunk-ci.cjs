@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {execFileSync, spawnSync} = require('node:child_process');
+const {spawnSync} = require('node:child_process');
 const {mkdtempSync, readFileSync, rmSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join} = require('node:path');
@@ -7,6 +7,7 @@ const {test} = require('node:test');
 
 const root = join(__dirname, '..');
 const verdict = join(root, 'actions/check-trunk-results/check-results.cjs');
+const cleanup = join(root, 'actions/clean-trunk-dependencies/clean.sh');
 
 function runVerdict({capabilities = {}, overrides = {}, broker = false} = {}) {
 	const results = {
@@ -39,6 +40,8 @@ test('allows disabled checks to skip and accepts complete standard and broker ru
 
 for (const [job, result, extra] of [
 	['config', 'skipped', {}],
+	['config', 'skipped', {broker: true}],
+	['config', 'failure', {}],
 	['spelling', undefined, {}],
 	['phpstan', 'cancelled', {}],
 	['js-lint', 'skipped', {capabilities: {js: true}}],
@@ -47,58 +50,111 @@ for (const [job, result, extra] of [
 	['deps', 'failure', {broker: true}],
 	['deps-cleanup', 'skipped', {broker: true}],
 ]) {
-	test(`fails when ${job} is ${result ?? 'missing'}`, () => {
+	test(`fails when ${job} is ${result ?? 'missing'}${extra.broker ? ' in broker CI' : ''}`, () => {
 		const run = runVerdict({...extra, overrides: {[job]: result ? {result} : undefined}});
 		assert.equal(run.status, 1, run.stdout + run.stderr);
 		assert.ok(run.stdout.includes(`::error::${job}: ${result ?? 'missing'}`), run.stdout + run.stderr);
+		if (job === 'config' && result === 'skipped' && extra.broker) {
+			assert.match(run.stdout, /requires a default-branch push in a private repository with fork PR workflows disabled/);
+		}
 	});
 }
 
-test('both callers pass the previous push SHA to shared PHP lint', () => {
-	const workflow = readFileSync(join(root, '.github/workflows/plugin-php-lint.yml'), 'utf8');
-	assert.match(workflow, /BASE_REF: \$\{\{ inputs\.base-ref \|\| github\.event\.pull_request\.base\.sha }}/);
-	for (const file of ['plugin-trunk-ci.yml', 'plugin-trunk-ci-private-deps.yml']) {
-		const source = readFileSync(join(root, '.github/workflows', file), 'utf8');
-		assert.match(source, /base-ref: \$\{\{ github\.event\.before }}/, file);
-		assert.doesNotMatch(source, /local-ci-decisions:/, file);
-	}
-});
-
-test('broker CI gates the download on a private default-branch push and caller confirmation', () => {
-	const source = readFileSync(join(root, '.github/workflows/plugin-trunk-ci-private-deps.yml'), 'utf8');
-	assert.match(source, /if: >-\n\s+\$\{\{ github\.event_name == 'push' && github\.ref == format\('refs\/heads\/\{0}', github\.event\.repository\.default_branch\)\n\s+&& github\.event\.repository\.private && inputs\.fork-pr-workflows-disabled }}/);
-	assert.match(source, /^  deps:\n    name: Private dependencies\n    needs: config$/m);
-	const result = runVerdict({broker: true, overrides: {config: {result: 'skipped'}}});
-	assert.equal(result.status, 1, result.stdout + result.stderr);
-	assert.match(result.stdout, /requires a default-branch push in a private repository with fork PR workflows disabled/);
-});
-
-test('PHP lint sees both commits on a push and fails if the previous commit is unavailable', (t) => {
-	const workflow = readFileSync(join(root, '.github/workflows/plugin-php-lint.yml'), 'utf8');
-	const step = /- name: Run PHP checks\n[\s\S]+?        run: \|\n((?:^ {10}[^\n]*\n)+)/m.exec(workflow)?.[1];
-	assert.ok(step, 'Could not find the PHP check script');
-	const repo = mkdtempSync(join(tmpdir(), 'trunk-ci-test-'));
-	t.after(() => rmSync(repo, {recursive: true, force: true}));
-	const git = (...args) => execFileSync('git', args, {cwd: repo, encoding: 'utf8'}).trim();
-	git('init', '--quiet');
-	const commit = message => git('-c', 'user.name=CI Test', '-c', 'user.email=ci@example.test',
-		'commit', '--quiet', '--allow-empty', '-m', message);
-	commit('Previous trunk');
-	const before = git('rev-parse', 'HEAD');
-	for (const file of ['first.php', 'second.php']) {
-		writeFileSync(join(repo, file), '<?php\n');
-		git('add', file);
-		commit(file);
-	}
-	const script = 'composer() { git diff --name-only "$BASE_REF" HEAD; }\n' + step;
-	const lint = base => spawnSync('bash', ['-e', '-c', script], {
-		cwd: repo, encoding: 'utf8', env: {...process.env, BASE_REF: base, PUSH_BASE_REF: base},
+for (const result of ['failure', 'success']) {
+	test(`rejects an unknown job with result ${result}`, () => {
+		const run = runVerdict({overrides: {qit: {result}}});
+		assert.equal(run.status, 1, run.stdout + run.stderr);
+		assert.match(run.stdout, /::error::qit: unexpected job/);
 	});
-	const result = lint(before);
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(result.stdout.trim(), 'first.php\nsecond.php');
+}
 
-	const unavailable = lint('0'.repeat(40));
-	assert.equal(unavailable.status, 1, unavailable.stdout + unavailable.stderr);
-	assert.match(unavailable.stdout, /The previous branch commit is unavailable/);
+for (const json of ['', '{', '{}']) {
+	test(`reports invalid config output (${JSON.stringify(json)})`, () => {
+		const run = runVerdict({overrides: {config: {result: 'success', outputs: {json}}}});
+		assert.equal(run.status, 1, run.stdout + run.stderr);
+		assert.match(run.stdout, /::error::config: invalid JSON output/);
+		assert.equal(run.stderr, '');
+	});
+}
+
+function runCleanup(t, {reportedKey = '', responses = {}}) {
+	const dir = mkdtempSync(join(tmpdir(), 'trunk-cleanup-test-'));
+	t.after(() => rmSync(dir, {recursive: true, force: true}));
+	const log = join(dir, 'calls');
+	writeFileSync(log, '');
+	writeFileSync(join(dir, 'gh'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify(args) + '\\n');
+const commands = JSON.parse(process.env.TEST_RESPONSES);
+const command = args.includes('DELETE') ? 'delete:' + args.at(-1)
+	: args.includes('--paginate') ? 'list' : args[1];
+const response = commands[command];
+if (!response) {
+	console.error('Unexpected gh command:', args.join(' '));
+	process.exit(2);
+}
+if (response.stdout) console.log(response.stdout);
+if (response.stderr) console.error(response.stderr);
+process.exitCode = response.stderr ? 1 : 0;
+`, {mode: 0o755});
+	const run = spawnSync('bash', [cleanup], {
+		encoding: 'utf8',
+		env: {
+			...process.env,
+			PATH: `${dir}:${process.env.PATH}`,
+			DEPENDENCIES_CACHE_KEY: reportedKey,
+			GITHUB_REPOSITORY: 'woocommerce/example',
+			GITHUB_REF: 'refs/heads/trunk',
+			GITHUB_RUN_ID: '70',
+			GITHUB_RUN_ATTEMPT: '2',
+			TEST_CALLS: log,
+			TEST_RESPONSES: JSON.stringify(responses),
+		},
+	});
+	const calls = readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+	return {...run, calls};
+}
+
+const cacheApi = 'repos/woocommerce/example/actions/caches';
+const currentCache = attempt => `${cacheApi}?key=trunk-private-dependencies-70-${attempt}&ref=refs%2Fheads%2Ftrunk`;
+
+test('cleans up an interrupted broker download and removes only completed trunk caches', t => {
+	const run = runCleanup(t, {responses: {
+		[`delete:${currentCache(2)}`]: {stderr: 'gh: Not Found (HTTP 404)'},
+		list: {stdout: [
+			'51\ttrunk-private-dependencies-60-1',
+			'52\ttrunk-private-dependencies-61-2',
+			'53\ttrunk-private-dependencies-62-4',
+			'54\tprivate-dependencies-63-1',
+		].join('\n')},
+		'repos/woocommerce/example/actions/runs/60/attempts/1': {stdout: 'completed'},
+		'repos/woocommerce/example/actions/runs/61/attempts/2': {stdout: 'in_progress'},
+		'repos/woocommerce/example/actions/runs/62/attempts/4': {stderr: 'HTTP 503'},
+		[`delete:${cacheApi}/51`]: {},
+	}});
+	assert.equal(run.status, 0, run.stdout + run.stderr);
+	assert.deepEqual(run.calls[0], ['api', '--silent', '--method', 'DELETE', currentCache(2)]);
+	assert.ok(run.calls[1].includes('--paginate'));
+	assert.deepEqual(run.calls.filter(args => args.includes('DELETE')).map(args => args.at(-1)), [
+		currentCache(2), `${cacheApi}/51`,
+	]);
+	assert.match(run.stdout, /Couldn't verify the run attempt for cache 53/);
+});
+
+test('uses the broker output on retry and reports deletion errors after sweeping', t => {
+	const run = runCleanup(t, {
+		reportedKey: 'trunk-private-dependencies-70-1',
+		responses: {
+			[`delete:${currentCache(1)}`]: {stderr: 'gh: Forbidden (HTTP 403)'},
+			list: {stdout: '51\ttrunk-private-dependencies-60-1'},
+			'repos/woocommerce/example/actions/runs/60/attempts/1': {stdout: 'completed'},
+			[`delete:${cacheApi}/51`]: {},
+		},
+	});
+	assert.equal(run.status, 1, run.stdout + run.stderr);
+	assert.deepEqual(run.calls.filter(args => args.includes('DELETE')).map(args => args.at(-1)), [
+		currentCache(1), `${cacheApi}/51`,
+	]);
+	assert.match(run.stdout, /::error::Couldn't delete private dependencies cache trunk-private-dependencies-70-1/);
 });

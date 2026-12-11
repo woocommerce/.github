@@ -10,6 +10,7 @@ on:
       - actions/capture-qit-runtime/**
       - actions/check-changelog/**
       - actions/check-trunk-results/**
+      - actions/clean-trunk-dependencies/**
       - actions/check-version/**
       - actions/check-zip-php-compatibility/**
       - actions/download-composer-dependencies/**

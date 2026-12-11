@@ -1,6 +1,17 @@
 const results = JSON.parse(process.env.CI_RESULTS);
-const config = results.config?.result === 'success' ? JSON.parse(results.config.outputs.json) : {};
-const capabilities = config.capabilities ?? {};
+let capabilities;
+if (results.config?.result === 'success') {
+	try {
+		capabilities = JSON.parse(results.config.outputs?.json)?.capabilities;
+	} catch {
+		// Report malformed JSON and a missing capabilities object the same way.
+	}
+	if (!capabilities || typeof capabilities !== 'object' || Array.isArray(capabilities)) {
+		console.log('::error::config: invalid JSON output. Expected a capabilities object.');
+		process.exit(1);
+	}
+}
+capabilities ??= {};
 const useBroker = process.env.CI_PRIVATE_DEPS === 'true';
 if (results.config?.result === 'skipped') {
 	const scope = useBroker ? ' in a private repository with fork PR workflows disabled' : '';
@@ -24,9 +35,12 @@ if (useBroker) {
 	required['deps-cleanup'] = true;
 }
 
-for (const [job, applicable] of Object.entries(required)) {
+for (const job of new Set([...Object.keys(required), ...Object.keys(results)])) {
 	const outcome = results[job]?.result ?? 'missing';
-	if (outcome === 'success' || (!applicable && outcome === 'skipped')) {
+	if (!Object.hasOwn(required, job)) {
+		console.log(`::error::${job}: unexpected job (${outcome}).`);
+		process.exitCode = 1;
+	} else if (outcome === 'success' || (required[job] === false && outcome === 'skipped')) {
 		console.log(`${job}: ${outcome}`);
 	} else {
 		console.log(`::error::${job}: ${outcome}`);

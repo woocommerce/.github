@@ -1,8 +1,13 @@
 name: Trunk CI
 
-# The base-branch suite using the plugin's standard dependency setup.
-# The plugin caller supplies the push trigger on its default branch.
+# Default-branch CI for plugins with no private CI dependencies.
 #
+# name: Trunk CI
+# on:
+#   push:
+#     branches: [trunk] # Use the caller repository's default branch.
+#
+# jobs:
 #   ci:
 #     permissions:
 #       contents: read
@@ -11,7 +16,6 @@ name: Trunk CI
 #     with:
 #       slack-channel: '#team-ci'
 #     secrets:
-#       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 #       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
 
 on:
@@ -22,9 +26,6 @@ on:
         type: string
         required: false
     secrets:
-      ORG_DOWNLOADS:
-        description: Private plugin and PHPStan stub downloads.
-        required: false
       SLACK_WEBHOOK_URL:
         required: false
 
@@ -61,8 +62,6 @@ jobs:
     name: PHPStan
     needs: config
     uses: ./.github/workflows/plugin-phpstan.yml
-    secrets:
-      ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
   js-lint:
     name: JS Linting
@@ -89,8 +88,6 @@ jobs:
     uses: ./.github/workflows/plugin-phpunit.yml
     with:
       trusted-plugins: true
-    secrets:
-      ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
   integration-tests:
     name: PHP integration
@@ -100,8 +97,6 @@ jobs:
     with:
       suite: integration
       trusted-plugins: true
-    secrets:
-      ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
   build_project:
     name: Package
@@ -137,8 +132,6 @@ jobs:
       source-sha: ${{ needs.build_project.outputs.source-sha }}
       sha256: ${{ needs.build_project.outputs.sha256 }}
       trusted-plugins: true
-    secrets:
-      ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
   results:
     name: Check results
@@ -153,7 +146,7 @@ jobs:
         with:
           results: ${{ toJSON(needs) }}
       - name: Report failure
-        if: ${{ failure() && needs.config.result != 'skipped' }}
+        if: ${{ !cancelled() && failure() && needs.config.result != 'skipped' }}
         continue-on-error: true
         uses: $/actions/notify-slack
         env:
@@ -161,4 +154,4 @@ jobs:
         with:
           slack-channel: ${{ inputs.slack-channel }}
           status: failure
-          message: "Trunk CI <{{workflowRunUrl}}|{{runId}}> failed for ${{ github.sha }}."
+          message: "${{ github.repository }} trunk CI <{{workflowRunUrl}}|{{runId}}> failed for <${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}|{{shortSha}}>."

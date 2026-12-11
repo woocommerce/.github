@@ -112,7 +112,7 @@ QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks
 
 See the plugin's `AGENTS.md` for release steps and local commands. [Start Release](.github/workflows/plugin-release-start.yml) prepares the branch and opens the release PR. [Publish release](.github/workflows/plugin-release.yml) uses the verified candidate.
 
-When pinning this version of Publish release, give the caller's `publish` job `id-token: write` and `actions: write` and drop its `ORG_DOWNLOADS` mapping.
+Every caller must grant its `publish` job `id-token: write` and `actions: write` when it pins this version of Publish release, including callers that use only public dependencies. The called workflow declares these permissions for the broker and cache cleanup jobs. Remove any remaining `ORG_DOWNLOADS` mapping in the same change, since the called workflow no longer accepts that secret.
 
 For candidates that set `config.woo.e2e.privatePlugins`, list the private plugins in `.github/a8c-apps.json` on the default branch. The candidate's `bin/hooks/e2e-prepare.sh` reads them from `$WOO_PRIVATE_PLUGINS_DIR` or `$WOO_PRIVATE_PLUGIN_ZIPS_DIR`.
 

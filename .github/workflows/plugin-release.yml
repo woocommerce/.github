@@ -10,9 +10,10 @@ name: Publish release
 #   publish:
 #     name: Publish
 #     permissions:
-#       actions: read
+#       actions: write
 #       checks: read
 #       contents: write
+#       id-token: write
 #       issues: write
 #       pull-requests: read
 #       statuses: read
@@ -40,9 +41,6 @@ on:
         type: boolean
         default: false
     secrets:
-      # Private plugin downloads for E2E.
-      ORG_DOWNLOADS:
-        required: false
       # WooCommerce.com deployment (Marketplace plugins).
       ORG_PARTNER_USER:
         required: false
@@ -80,6 +78,7 @@ jobs:
           pull-request: ${{ steps.candidate.outputs.pull-request }}
           config: ${{ steps.config.outputs.json }}
           publish-qit-package: ${{ steps.qit-package.outputs.enabled }}
+          private-e2e-plugins: ${{ steps.e2e-config.outputs.private-plugins }}
 
         permissions:
           actions: read
@@ -184,6 +183,27 @@ jobs:
                 CONFIG_READER: ${{ steps.config.outputs.reader }}
               run: bash "$RELEASE_TOOLS/check_versions.sh"
 
+            - name: Read release candidate E2E dependencies
+              id: e2e-config
+              if: ${{ fromJSON(steps.config.outputs.json).capabilities.e2e }}
+              working-directory: release-candidate
+              env:
+                CONFIG_READER: ${{ steps.config.outputs.reader }}
+              run: |
+                config=$(bash "$CONFIG_READER")
+                jq -r '"private-plugins=\(.e2e.privatePlugins)"' <<< "$config" >> "$GITHUB_OUTPUT"
+
+    deps:
+        name: Private dependencies
+        needs: [check-versions, build_project]
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            needs.check-versions.outputs.private-e2e-plugins == 'true' }}
+        permissions:
+          id-token: write
+        uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@1ac1d296d3f6dd3611bf950d8f6c392c6dd1208d # v1.0.1
+
     php-lint:
         name: PHP
         needs: check-versions
@@ -217,21 +237,65 @@ jobs:
           artifact-name: release-candidate-${{ github.run_attempt }}
 
     e2e-tests:
-        if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.e2e }}
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            fromJSON(needs.check-versions.outputs.config).capabilities.e2e &&
+            (needs.deps.result == 'success' ||
+              (needs.deps.result == 'skipped' && needs.check-versions.outputs.private-e2e-plugins != 'true')) }}
         name: E2E tests
-        needs: [check-versions, build_project]
+        needs: [check-versions, build_project, deps]
         permissions:
           contents: read
           actions: read
-        uses: ./.github/workflows/plugin-e2e.yml
+        uses: ./.github/workflows/plugin-e2e-private-deps.yml
         with:
           artifact-id: ${{ needs.build_project.outputs.artifact-id }}
           source-sha: ${{ needs.build_project.outputs.source-sha }}
           sha256: ${{ needs.build_project.outputs.sha256 }}
           checkout-ref: ${{ needs.check-versions.outputs.commit }}
           trusted-plugins: true
-        secrets:
-          ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
+          private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+          require-current-attempt-cache: true
+
+    # Release runs from trunk, so other branches could restore the cache until it is deleted.
+    deps-cleanup:
+        name: Delete private dependencies
+        needs: [deps, e2e-tests]
+        if: ${{ always() && needs.deps.result != 'skipped' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+          actions: write
+        steps:
+          - shell: bash
+            env:
+              GH_TOKEN: ${{ github.token }}
+            run: |
+              # The broker can save the cache before it reports its key. Clean up all attempts of this run.
+              cache_ids=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/caches" \
+                -f ref="$GITHUB_REF" -f key="private-dependencies-$GITHUB_RUN_ID-" -F per_page=100 \
+                --jq '.actions_caches[].id')
+              deleted=0
+              while IFS= read -r id; do
+                [[ -n "$id" ]] || continue
+                if ! response=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" 2>&1); then
+                  # Another run's stale cache sweep can remove this cache first.
+                  if [[ "$response" != *'(HTTP 404)'* ]]; then
+                    echo "::error::Couldn't delete private dependency cache $id."
+                    printf '%s\n' "$response" >&2
+                    deleted=1
+                  fi
+                fi
+              done <<< "$cache_ids"
+
+              # Sweep any caches that survived an earlier run.
+              gh cache list --repo "$GITHUB_REPOSITORY" --key "private-dependencies-" --limit 100 --json id,createdAt \
+                --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .id' |
+                while read -r old; do
+                  gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
+                done || echo "::warning::Couldn't list old caches to delete."
+              exit "$deleted"
 
     prepare-qit-package:
         if: needs.check-versions.outputs.publish-qit-package == 'true'
@@ -265,8 +329,11 @@ jobs:
           sha256: ${{ needs.build_project.outputs.sha256 }}
 
     release:
-        # Every check the plugin has must pass; checks it does not have are skipped.
-        if: ${{ !failure() && !cancelled() && needs.build_project.result == 'success' }}
+        # When E2E is enabled, a skipped E2E job cannot satisfy the release gate.
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            (!fromJSON(needs.check-versions.outputs.config).capabilities.e2e || needs.e2e-tests.result == 'success') }}
         name: Release
         needs: [ check-release-archive, e2e-tests, build_project, check-versions ]
         runs-on: ubuntu-latest
@@ -337,7 +404,9 @@ jobs:
 
     # config.woo.release.target "woocommerce.com": submit the released archive to the marketplace.
     submit-deployment:
-        if: ${{ fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
+        if: >-
+          ${{ !failure() && !cancelled() && needs.release.result == 'success' &&
+            fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
         name: Submit to WooCommerce.com
         needs: [release, check-versions]
         runs-on: ubuntu-latest
@@ -410,6 +479,7 @@ jobs:
               run: bash "$RELEASE_TOOLS/deploy.sh" submit
 
     deploy:
+        if: ${{ !failure() && !cancelled() && needs.submit-deployment.result == 'success' }}
         name: Confirm deployment
         needs: [submit-deployment, release, check-versions]
         runs-on: ubuntu-latest
@@ -431,7 +501,9 @@ jobs:
     # is set. Without it, the job finishes after the artifact checks and the release ends at the
     # GitHub release created above.
     deploy-wporg:
-        if: ${{ fromJSON(needs.check-versions.outputs.config).release.target == 'wordpress.org' }}
+        if: >-
+          ${{ !failure() && !cancelled() && needs.release.result == 'success' &&
+            fromJSON(needs.check-versions.outputs.config).release.target == 'wordpress.org' }}
         name: Deploy to WordPress.org
         needs: [ release, check-versions, build_project ]
         runs-on: ubuntu-latest
@@ -546,7 +618,9 @@ jobs:
                 fi
 
     update_translations:
-        if: ${{ fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
+        if: >-
+          ${{ !failure() && !cancelled() && needs.deploy.result == 'success' &&
+            fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
         name: Update Translations
         needs: [ release, deploy, check-versions ]
         runs-on: ubuntu-latest
@@ -620,7 +694,7 @@ jobs:
 
     handle-success:
         if: ${{ !cancelled() && needs.merge-release.result == 'success' && (needs.prepare-qit-package.result == 'skipped' || needs.publish-qit-package.result == 'success') }}
-        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package ]
+        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package, deps-cleanup ]
         name: Handle success
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -632,11 +706,11 @@ jobs:
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: success
-                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* completed."
+                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* completed.${{ needs.deps-cleanup.result == 'failure' && ' Private dependency cache cleanup failed. See the cleanup job.' || '' }}"
 
     handle-cancelled:
         if: ${{ cancelled() && needs.check-versions.outputs.release_version != '' }}
-        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package ]
+        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package, deps-cleanup ]
         name: Handle cancellation
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -648,11 +722,11 @@ jobs:
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: cancelled
-                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* cancelled."
+                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* cancelled.${{ (needs.deps-cleanup.result == 'failure' || needs.deps-cleanup.result == 'cancelled') && ' Private dependency cache cleanup did not complete. See the cleanup job.' || '' }}"
 
     handle-error:
         if: ${{ failure() && needs.check-versions.outputs.release_version != '' && (needs.merge-release.result != 'success' || needs.prepare-qit-package.result == 'failure' || needs.publish-qit-package.result == 'failure') }}
-        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package ]
+        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package, deps-cleanup ]
         name: Handle failure
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -665,11 +739,11 @@ jobs:
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: failure
-                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* failed."
+                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* failed.${{ needs.deps-cleanup.result == 'failure' && ' Private dependency cache cleanup failed. See the cleanup job.' || '' }}"
 
           - uses: $/actions/notify-slack
             if: needs.merge-release.result == 'success'
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: failure
-                message: "${{ github.repository }} *v${{ env.RELEASE_VERSION }}* shipped. QIT test package preparation or publishing failed in <{{workflowRunUrl}}|run {{runId}}>. Re-run failed jobs to retry."
+                message: "${{ github.repository }} *v${{ env.RELEASE_VERSION }}* shipped. QIT test package preparation or publishing failed in <{{workflowRunUrl}}|run {{runId}}>. Re-run failed jobs to retry.${{ needs.deps-cleanup.result == 'failure' && ' Private dependency cache cleanup failed. See the cleanup job.' || '' }}"

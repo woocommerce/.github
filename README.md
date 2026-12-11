@@ -110,7 +110,17 @@ QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks
 2. Start with Bookings Availability. Exercise the required contexts, a PR with explicit test versions, and any scheduled or manual path the change touches.
 3. Check repository-specific behavior in Accommodation Bookings, the Back in Stock Notifications Migrator, Coupon Campaigns, and Product Bundles. Then roll out to the remaining plugins.
 
-See the plugin's `AGENTS.md` for release steps and local commands. [Start Release](.github/workflows/plugin-release-start.yml) prepares the branch and opens the release PR. [Publish release](.github/workflows/plugin-release.yml) uses the verified candidate. Use **Re-run failed jobs** for a publish retry once the candidate has been pinned.
+See the plugin's `AGENTS.md` for release steps and local commands. [Start Release](.github/workflows/plugin-release-start.yml) prepares the branch and opens the release PR. [Publish release](.github/workflows/plugin-release.yml) uses the verified candidate.
+
+Every caller must grant its `publish` job `id-token: write` and `actions: write` when it pins this version of Publish release, including callers that use only public dependencies. The called workflow declares these permissions for the broker and cache cleanup jobs. Remove any remaining `ORG_DOWNLOADS` mapping in the same change, since the called workflow no longer accepts that secret.
+
+For candidates that set `config.woo.e2e.privatePlugins`, list the private plugins in `.github/a8c-apps.json` on the default branch. The candidate's `bin/hooks/e2e-prepare.sh` reads them from `$WOO_PRIVATE_PLUGINS_DIR` or `$WOO_PRIVATE_PLUGIN_ZIPS_DIR`.
+
+Use **Re-run failed jobs** for lint, PHPUnit, ZIP build, broker download, or E2E failures that don't use private plugins. If the broker download fails, this retries the download with a fresh cache key. The broker's generic advice to re-run all jobs doesn't apply after Publish release pins the candidate.
+
+If broker-backed E2E fails, start a new **Publish release** run from trunk for the same release branch. The previous attempt's private dependency cache has been cleaned up, and E2E rejects a key from that attempt. Each new dispatch pins its candidate and ZIP.
+
+After E2E passes, use **Re-run failed jobs** to retry publishing, deployment, or QIT package publishing. **Re-run all jobs** is rejected once an earlier attempt has successfully pinned the release candidate.
 
 ## Publishing QIT E2E packages with releases
 

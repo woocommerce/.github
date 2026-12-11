@@ -19,9 +19,12 @@ on:
       - .github/workflows/plugin-release-start.yml
       - .github/workflows/plugin-release.yml
       - .github/workflows/validate-shared-pr-scripts.yml
+      - .github/workflows/plugin-php-lint.yml
+      - .github/workflows/plugin-trunk-ci*.yml
       - actions/capture-qit-runtime/**
       - actions/check-changelog/**
       - actions/check-trunk-results/**
+      - actions/clean-trunk-dependencies/**
       - actions/check-version/**
       - actions/notify-slack/**
       - actions/plugin-release-tools/**
@@ -34,8 +37,6 @@ on:
       - tests/qit-runtime-versions.py
       - tests/release-tools.sh
       - tests/trunk-ci.cjs
-      - .github/workflows/plugin-php-lint.yml
-      - .github/workflows/plugin-trunk-ci*.yml
 
 permissions:
   contents: read

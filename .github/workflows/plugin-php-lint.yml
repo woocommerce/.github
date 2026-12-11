@@ -63,6 +63,17 @@ jobs:
           # SARB baselines and phpcs-changed compare against the base branch.
           fetch-depth: 0
 
+      - name: Fetch the previous push commit if missing
+        if: inputs.base-ref != ''
+        env:
+          PUSH_BASE_REF: ${{ inputs.base-ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$PUSH_BASE_REF" != 0000000000000000000000000000000000000000 ]] && ! git cat-file -e "$PUSH_BASE_REF^{commit}"; then
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin "$PUSH_BASE_REF" ||
+              echo "::warning::Could not fetch the previous branch commit. Checks that need it may fail."
+          fi
+
       - name: Set up PHP and the Composer cache
         uses: $/actions/setup-plugin-env
         with:
@@ -87,13 +98,7 @@ jobs:
       - name: Run PHP checks
         env:
           BASE_REF: ${{ inputs.base-ref || github.event.pull_request.base.sha }}
-          PUSH_BASE_REF: ${{ inputs.base-ref }}
-        run: |
-          if [[ -n "$PUSH_BASE_REF" ]] && ! git cat-file -e "$PUSH_BASE_REF^{commit}"; then
-            echo '::error::The previous branch commit is unavailable.'
-            exit 1
-          fi
-          composer check:php
+        run: composer check:php
 
       - name: Run repository PHP checks
         if: hashFiles('bin/hooks/php-lint.sh') != ''

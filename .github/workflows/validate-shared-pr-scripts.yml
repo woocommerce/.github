@@ -21,6 +21,7 @@ on:
       - .github/workflows/validate-shared-pr-scripts.yml
       - actions/capture-qit-runtime/**
       - actions/check-changelog/**
+      - actions/check-trunk-results/**
       - actions/check-version/**
       - actions/notify-slack/**
       - actions/plugin-release-tools/**
@@ -32,6 +33,9 @@ on:
       - tests/pr-validation.sh
       - tests/qit-runtime-versions.py
       - tests/release-tools.sh
+      - tests/trunk-ci.cjs
+      - .github/workflows/plugin-php-lint.yml
+      - .github/workflows/plugin-trunk-ci*.yml
 
 permissions:
   contents: read
@@ -63,6 +67,8 @@ jobs:
         run: bash tests/pr-validation.sh
       - name: Test QIT version reporting
         run: python3 tests/qit-runtime-versions.py
+      - name: Test trunk CI
+        run: node --test tests/trunk-ci.cjs
       - name: Set up PHP ZIP extraction for QIT package tests
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:

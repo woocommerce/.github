@@ -1,0 +1,199 @@
+name: Trunk CI
+
+# The base-branch suite with private dependencies from the broker.
+# The plugin caller supplies the push trigger on its default branch.
+#
+#   ci:
+#     permissions:
+#       contents: read
+#       actions: write
+#       id-token: write
+#     uses: woocommerce/.github/.github/workflows/plugin-trunk-ci-private-deps.yml@<commit SHA>
+#     with:
+#       fork-pr-workflows-disabled: true # Confirm the repository's Actions setting first.
+#       slack-channel: '#team-ci'
+#     secrets:
+#       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+on:
+  workflow_call:
+    inputs:
+      fork-pr-workflows-disabled:
+        description: The private caller has disabled workflows from fork pull requests.
+        type: boolean
+        required: true
+      slack-channel:
+        description: Slack destination for CI failures. Leave blank to skip notifications.
+        type: string
+        required: false
+    secrets:
+      SLACK_WEBHOOK_URL:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    name: Read plugin metadata
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        && github.event.repository.private && inputs.fork-pr-workflows-disabled }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      json: ${{ steps.config.outputs.json }}
+    steps:
+      - name: Read config.woo
+        id: config
+        uses: $/actions/read-plugin-config
+
+  deps:
+    name: Private dependencies
+    needs: config
+    permissions:
+      id-token: write
+    uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@1ac1d296d3f6dd3611bf950d8f6c392c6dd1208d # v1.0.1
+    with:
+      cache-key-prefix: private-dependencies-trunk
+
+  spelling:
+    name: Spelling
+    needs: config
+    uses: ./.github/workflows/plugin-spell-check.yml
+
+  php-lint:
+    name: PHP
+    needs: config
+    uses: ./.github/workflows/plugin-php-lint.yml
+    with:
+      event-config: ${{ needs.config.outputs.json }}
+      base-ref: ${{ github.event.before }}
+
+  phpstan:
+    name: PHPStan
+    needs: [config, deps]
+    uses: ./.github/workflows/plugin-phpstan-private-deps.yml
+    with:
+      private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+  js-lint:
+    name: JS Linting
+    needs: config
+    if: ${{ fromJSON(needs.config.outputs.json).capabilities.js }}
+    uses: ./.github/workflows/plugin-js-lint.yml
+
+  actionlint:
+    name: Workflow lint
+    needs: config
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint workflows
+        uses: $/actions/actionlint
+
+  php-tests:
+    name: PHP
+    needs: [config, deps]
+    if: ${{ fromJSON(needs.config.outputs.json).capabilities.phpunit }}
+    uses: ./.github/workflows/plugin-phpunit-private-deps.yml
+    with:
+      trusted-plugins: true
+      private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+  integration-tests:
+    name: PHP integration
+    needs: [config, deps]
+    if: ${{ fromJSON(needs.config.outputs.json).capabilities.integration }}
+    uses: ./.github/workflows/plugin-phpunit-private-deps.yml
+    with:
+      suite: integration
+      trusted-plugins: true
+      private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+  build_project:
+    name: Package
+    needs: config
+    uses: ./.github/workflows/plugin-build-zip.yml
+
+  plugin-check:
+    name: Plugin Check
+    needs: [config, build_project]
+    if: ${{ fromJSON(needs.config.outputs.json).capabilities.pluginCheck }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/plugin-check.yml
+    with:
+      event-config: ${{ needs.config.outputs.json }}
+      artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+      source-sha: ${{ needs.build_project.outputs.source-sha }}
+      expected-source-sha: ${{ github.sha }}
+      sha256: ${{ needs.build_project.outputs.sha256 }}
+
+  e2e-tests:
+    name: E2E tests
+    needs: [config, build_project, deps]
+    if: ${{ fromJSON(needs.config.outputs.json).capabilities.e2e }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/plugin-e2e-private-deps.yml
+    with:
+      event-config: ${{ needs.config.outputs.json }}
+      artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+      source-sha: ${{ needs.build_project.outputs.source-sha }}
+      sha256: ${{ needs.build_project.outputs.sha256 }}
+      trusted-plugins: true
+      private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+  # Remove the run's private files after all consumers finish, including on failure.
+  deps-cleanup:
+    name: Delete private dependencies
+    needs: [deps, phpstan, php-tests, integration-tests, e2e-tests]
+    if: ${{ always() && needs.deps.outputs.cache-key != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ needs.deps.outputs.cache-key }}
+        run: |
+          deleted=0
+          gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" || deleted=$?
+          gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
+            --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
+            while read -r old; do
+              gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
+            done || echo "::warning::Couldn't list old caches to delete."
+          exit "$deleted"
+
+  results:
+    name: Check results
+    needs: [config, spelling, php-lint, phpstan, js-lint, actionlint, php-tests, integration-tests, build_project, plugin-check, e2e-tests, deps, deps-cleanup]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the pushed commit's results
+        uses: $/actions/check-trunk-results
+        with:
+          private-dependencies: 'true'
+          results: ${{ toJSON(needs) }}
+      - name: Report failure
+        if: ${{ failure() && needs.config.result != 'skipped' }}
+        continue-on-error: true
+        uses: $/actions/notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        with:
+          slack-channel: ${{ inputs.slack-channel }}
+          status: failure
+          message: "Trunk CI <{{workflowRunUrl}}|{{runId}}> failed for ${{ github.sha }}."

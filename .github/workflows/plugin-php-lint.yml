@@ -16,6 +16,10 @@ on:
         default: ''
       checkout-ref:
         type: string
+      base-ref:
+        description: Previous branch commit for changed-line checks on a push.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -82,8 +86,14 @@ jobs:
       # The repository's PHP gate: syntax, PHPCS (baseline or changed lines) and any compatibility checks.
       - name: Run PHP checks
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: composer check:php
+          BASE_REF: ${{ inputs.base-ref || github.event.pull_request.base.sha }}
+          PUSH_BASE_REF: ${{ inputs.base-ref }}
+        run: |
+          if [[ -n "$PUSH_BASE_REF" ]] && ! git cat-file -e "$PUSH_BASE_REF^{commit}"; then
+            echo '::error::The previous branch commit is unavailable.'
+            exit 1
+          fi
+          composer check:php
 
       - name: Run repository PHP checks
         if: hashFiles('bin/hooks/php-lint.sh') != ''

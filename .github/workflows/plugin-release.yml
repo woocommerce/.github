@@ -196,7 +196,10 @@ jobs:
     deps:
         name: Private dependencies
         needs: [check-versions, build_project]
-        if: ${{ needs.check-versions.outputs.private-e2e-plugins == 'true' }}
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            needs.check-versions.outputs.private-e2e-plugins == 'true' }}
         permissions:
           id-token: write
         uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@1ac1d296d3f6dd3611bf950d8f6c392c6dd1208d # v1.0.1
@@ -238,7 +241,8 @@ jobs:
           ${{ !failure() && !cancelled() &&
             needs.build_project.result == 'success' &&
             fromJSON(needs.check-versions.outputs.config).capabilities.e2e &&
-            (needs.deps.result == 'success' || needs.deps.result == 'skipped') }}
+            (needs.deps.result == 'success' ||
+              (needs.deps.result == 'skipped' && needs.check-versions.outputs.private-e2e-plugins != 'true')) }}
         name: E2E tests
         needs: [check-versions, build_project, deps]
         permissions:
@@ -668,7 +672,7 @@ jobs:
 
     handle-success:
         if: ${{ !cancelled() && needs.merge-release.result == 'success' && (needs.prepare-qit-package.result == 'skipped' || needs.publish-qit-package.result == 'success') }}
-        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package ]
+        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package, deps-cleanup ]
         name: Handle success
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -680,7 +684,7 @@ jobs:
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: success
-                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* completed."
+                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* completed.${{ needs.deps-cleanup.result == 'failure' && ' Private dependency cache cleanup failed. See the cleanup job.' || '' }}"
 
     handle-cancelled:
         if: ${{ cancelled() && needs.check-versions.outputs.release_version != '' }}

@@ -116,7 +116,7 @@ When pinning this version of Publish release, give the caller's `publish` job `i
 
 For candidates that set `config.woo.e2e.privatePlugins`, list the private plugins in `.github/a8c-apps.json` on the default branch. The candidate's `bin/hooks/e2e-prepare.sh` reads them from `$WOO_PRIVATE_PLUGINS_DIR` or `$WOO_PRIVATE_PLUGIN_ZIPS_DIR`.
 
-If broker-backed E2E fails before publication, start a new **Publish release** run from trunk for the same release branch. The failed run deletes its private dependency cache and pins its candidate and ZIP for retries. Use **Re-run failed jobs** for a publishing, deployment, or QIT package publishing retry.
+If broker-backed E2E fails before publication, start a new **Publish release** run from trunk for the same release branch. Cleanup removes the private dependency cache, and each dispatch pins its candidate and ZIP. After E2E passes, use **Re-run failed jobs** to retry publishing, deployment, or QIT package publishing.
 
 ## Publishing QIT E2E packages with releases
 

@@ -710,7 +710,7 @@ jobs:
 
     handle-cancelled:
         if: ${{ cancelled() && needs.check-versions.outputs.release_version != '' }}
-        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package ]
+        needs: [ deploy, deploy-wporg, merge-release, check-versions, prepare-qit-package, publish-qit-package, deps-cleanup ]
         name: Handle cancellation
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -722,7 +722,7 @@ jobs:
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: cancelled
-                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* cancelled."
+                message: "<{{{workflowUrl}}}|_{{workflow}}_> with run ID <{{workflowRunUrl}}|{{runId}}> for ${{ github.repository }} *v${{ env.RELEASE_VERSION }}* cancelled.${{ (needs.deps-cleanup.result == 'failure' || needs.deps-cleanup.result == 'cancelled') && ' Private dependency cache cleanup did not complete. See the cleanup job.' || '' }}"
 
     handle-error:
         if: ${{ failure() && needs.check-versions.outputs.release_version != '' && (needs.merge-release.result != 'success' || needs.prepare-qit-package.result == 'failure' || needs.publish-qit-package.result == 'failure') }}
@@ -746,4 +746,4 @@ jobs:
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: failure
-                message: "${{ github.repository }} *v${{ env.RELEASE_VERSION }}* shipped. QIT test package preparation or publishing failed in <{{workflowRunUrl}}|run {{runId}}>. Re-run failed jobs to retry."
+                message: "${{ github.repository }} *v${{ env.RELEASE_VERSION }}* shipped. QIT test package preparation or publishing failed in <{{workflowRunUrl}}|run {{runId}}>. Re-run failed jobs to retry.${{ needs.deps-cleanup.result == 'failure' && ' Private dependency cache cleanup failed. See the cleanup job.' || '' }}"

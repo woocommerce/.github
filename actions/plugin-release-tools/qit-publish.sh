@@ -13,7 +13,7 @@ if [[ ! "$PLUGIN_SLUG" =~ ^[a-z0-9][a-z0-9-]*$ ||
       ! "$PACKAGE_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
     fail "Expected a package namespace, release version, source commit, and SHA-256 digest."
 fi
-case "${RELEASE_TARGET:-woocommerce.com}" in
+case "${RELEASE_TARGET:-}" in
     woocommerce.com)
         [[ ${PRODUCT_ID:-} =~ ^[1-9][0-9]*$ ]] || fail "Expected a WooCommerce.com product ID."
         version_script=deploy.sh

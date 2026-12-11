@@ -21,7 +21,7 @@ mkdir -p mock-bin tests/qit runner qit-home registry
 export PATH="$fixture/mock-bin:$PATH"
 export RUNNER_TEMP="$fixture/runner" QIT_HOME="$fixture/qit-home"
 export GITHUB_OUTPUT="$fixture/outputs" GITHUB_STEP_SUMMARY="$fixture/summary"
-export PLUGIN_SLUG=woocommerce-example RELEASE_VERSION=2.3.4 PRODUCT_ID=123
+export PLUGIN_SLUG=woocommerce-example RELEASE_VERSION=2.3.4 PRODUCT_ID=123 RELEASE_TARGET=woocommerce.com
 export SOURCE_SHA=1234567890123456789012345678901234567890
 export CANDIDATE_ZIP="$fixture/candidate.zip"
 export REGISTRY="$fixture/registry" QIT_CALLS="$fixture/qit-calls"
@@ -161,6 +161,7 @@ case ${!#} in
         jq -cn --arg version "${MARKETPLACE_VERSION:-$RELEASE_VERSION}" '{$version}'
         ;;
     https://api.wordpress.org/plugins/info/1.2/)
+        [[ "$*" == *"--proto =https --tlsv1.2"* ]]
         [[ "$*" == *"request[slug]=wporg-example"* ]]
         jq -cn --arg version "${WPORG_VERSION:-$RELEASE_VERSION}" '{$version}'
         ;;
@@ -215,6 +216,7 @@ expect_failure 'checksum did NOT match' env CORRUPT_DOWNLOAD=true bash "$tools/q
 rm -- "$REGISTRY/$RELEASE_VERSION.zip" "$REGISTRY/latest.zip"
 : > "$QIT_CALLS"
 expect_failure 'Expected a WooCommerce.com or WordPress.org release target' env RELEASE_TARGET=unknown bash "$tools/qit-publish.sh"
+expect_failure 'Expected a WooCommerce.com or WordPress.org release target' env RELEASE_TARGET= bash "$tools/qit-publish.sh"
 expect_failure 'Expected a WooCommerce.com product ID' env PRODUCT_ID= bash "$tools/qit-publish.sh"
 expect_failure 'Expected a WordPress.org plugin slug' env RELEASE_TARGET=wordpress.org WP_ORG_SLUG= bash "$tools/qit-publish.sh"
 [[ ! -s "$QIT_CALLS" ]]

@@ -30,7 +30,7 @@ fi
 
 published_version() {
   local response
-  response=$(curl --silent --show-error --fail --max-time 30 --get \
+  response=$(curl --silent --show-error --fail --max-time 30 --proto '=https' --tlsv1.2 --get \
     --data-urlencode action=plugin_information --data-urlencode "request[slug]=$SLUG" \
     --data-urlencode 'request[fields][sections]=0' "$API_URL") || return 1
   jq -er '.version | strings | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' <<< "$response"

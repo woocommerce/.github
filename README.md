@@ -114,7 +114,7 @@ See the plugin's `AGENTS.md` for release steps and local commands. [Start Releas
 
 ## Publishing QIT E2E packages with releases
 
-Set `with.publish-qit-package: true` on the caller's `plugin-release.yml` job and forward its `ORG_PARTNER_SECRET` alongside `ORG_PARTNER_USER`. Use the QIT partner account that owns the plugin's namespace. For WordPress.org releases, set `config.woo.release.wpOrgSlug` so the workflow can confirm deployment.
+Set `with.publish-qit-package: true` on the caller's `plugin-release.yml` job and forward its `ORG_PARTNER_SECRET` alongside `ORG_PARTNER_USER`. The build ZIP slug is the QIT namespace. The QIT partner account needs access to the matching WooCommerce.com extension, including for WordPress.org releases. Set `config.woo.release.wpOrgSlug` so the workflow can confirm WordPress.org deployment.
 
 The release checkout must provide `tests/qit/build.cjs`. The builder prints the path of a fresh directory under `TMPDIR` containing the public test files and locked runtime dependencies. Its root `qit-test.json` declares `<slug>/e2e` with relative `test.results.ctrf-json` and `test.results.blob-dir` paths. The Playwright runner writes both reports.
 

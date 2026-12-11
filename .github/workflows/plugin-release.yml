@@ -79,6 +79,7 @@ jobs:
           commit: ${{ steps.candidate.outputs.commit }}
           pull-request: ${{ steps.candidate.outputs.pull-request }}
           config: ${{ steps.config.outputs.json }}
+          publish-qit-package: ${{ steps.qit-package.outputs.enabled }}
 
         permissions:
           actions: read
@@ -156,6 +157,21 @@ jobs:
               with:
                 checkout: 'false'
 
+            - name: Check QIT package publishing
+              id: qit-package
+              if: inputs.publish-qit-package
+              env:
+                RELEASE_TARGET: ${{ fromJSON(steps.config.outputs.json).release.target }}
+                WP_ORG_SLUG: ${{ fromJSON(steps.config.outputs.json).release.wpOrgSlug }}
+              run: |
+                if [[ "$RELEASE_TARGET" == wordpress.org && -z "$WP_ORG_SLUG" ]]; then
+                  message='QIT package publishing skipped. Set config.woo.release.wpOrgSlug to enable it for WordPress.org releases.'
+                  printf '::warning::%s\n' "$message"
+                  printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+                elif [[ "$RELEASE_TARGET" == woocommerce.com || "$RELEASE_TARGET" == wordpress.org ]]; then
+                  echo "enabled=true" >> "$GITHUB_OUTPUT"
+                fi
+
             - name: Load release tools
               id: tools
               uses: $/actions/plugin-release-tools
@@ -218,11 +234,7 @@ jobs:
           ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     prepare-qit-package:
-        if: >-
-          ${{ inputs.publish-qit-package &&
-              (fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' ||
-               (fromJSON(needs.check-versions.outputs.config).release.target == 'wordpress.org' &&
-                fromJSON(needs.check-versions.outputs.config).release.wpOrgSlug != '')) }}
+        if: needs.check-versions.outputs.publish-qit-package == 'true'
         name: Prepare QIT test package
         needs: [check-versions, build_project]
         permissions:

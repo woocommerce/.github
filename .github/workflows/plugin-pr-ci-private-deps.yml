@@ -15,8 +15,6 @@ name: Pull request CI
 # way (plugin-phpstan-private-deps.yml).
 # https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
 #
-# Before enabling local CI receipts, see the opt-in requirements in README.md.
-#
 #   ci:
 #     name: CI
 #     permissions:
@@ -24,8 +22,11 @@ name: Pull request CI
 #       actions: write
 #       pull-requests: read
 #       id-token: write
+#       checks: read
 #     uses: woocommerce/.github/.github/workflows/plugin-pr-ci-private-deps.yml@<commit SHA>
 #     with:
+#       # Before enabling, see the local CI receipts opt-in requirements in README.md.
+#       local-ci-receipts: true
 #       slack-channel: '#team-ci'
 #     secrets:
 #       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}

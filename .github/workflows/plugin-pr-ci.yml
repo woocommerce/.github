@@ -8,8 +8,6 @@ name: Pull request CI
 # trigger, the concurrency group and the `Required checks` job that branch protection requires,
 # which passes only when this workflow succeeded.
 #
-# Before enabling local CI receipts, see the opt-in requirements in README.md.
-#
 #   ci:
 #     name: CI
 #     permissions:
@@ -19,7 +17,8 @@ name: Pull request CI
 #       checks: read
 #     uses: woocommerce/.github/.github/workflows/plugin-pr-ci.yml@<commit SHA>
 #     with:
-#       local-ci-receipts: false
+#       # Before enabling, see the local CI receipts opt-in requirements in README.md.
+#       local-ci-receipts: true
 #       slack-channel: '#team-ci'
 #     secrets:
 #       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}

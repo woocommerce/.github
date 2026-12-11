@@ -1,0 +1,58 @@
+name: Local CI receipts
+description: Verify local CI receipts for a pull request or report a job's result.
+
+inputs:
+  disabled:
+    description: Value of the LOCAL_CI_RECEIPTS_DISABLED repository variable.
+    required: false
+  frontend:
+    description: Whether the PR runs frontend checks in the shared JavaScript job.
+    required: false
+    default: 'true'
+  private-phpstan:
+    description: Whether PHPStan runs in the private-dependencies workflow.
+    required: false
+    default: 'false'
+  decision:
+    description: When set, report this job's decision instead of looking up receipts.
+    required: false
+  ci-outcomes:
+    description: Comma-separated check outcomes. Use not-applicable only for optional checks that did not apply.
+    required: false
+
+outputs:
+  receipts:
+    description: Receipt decisions keyed by the GitHub Actions job name.
+    value: ${{ steps.lookup.outputs.receipts }}
+
+runs:
+  using: composite
+  steps:
+    - name: Look up local CI receipts
+      id: lookup
+      if: inputs.decision == ''
+      uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+      env:
+        RECEIPT_SCRIPT: ${{ github.action_path }}/receipts.cjs
+        LOCAL_CI_DISABLED: ${{ inputs.disabled }}
+        LOCAL_CI_FRONTEND: ${{ inputs.frontend }}
+        LOCAL_CI_PRIVATE_PHPSTAN: ${{ inputs.private-phpstan }}
+      with:
+        script: |
+          await require(process.env.RECEIPT_SCRIPT).lookup({
+            github, context, core, disabled: process.env.LOCAL_CI_DISABLED,
+            frontend: process.env.LOCAL_CI_FRONTEND !== 'false',
+            privatePhpstan: process.env.LOCAL_CI_PRIVATE_PHPSTAN === 'true',
+          });
+    - name: Report local CI
+      if: inputs.decision != ''
+      uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+      env:
+        RECEIPT_SCRIPT: ${{ github.action_path }}/receipts.cjs
+        LOCAL_CI_DECISION: ${{ inputs.decision }}
+        LOCAL_CI_OUTCOMES: ${{ inputs.ci-outcomes }}
+      with:
+        script: |
+          require(process.env.RECEIPT_SCRIPT).report({
+            core, decision: JSON.parse(process.env.LOCAL_CI_DECISION), ciOutcomes: process.env.LOCAL_CI_OUTCOMES,
+          });

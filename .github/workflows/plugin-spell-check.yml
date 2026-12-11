@@ -8,6 +8,11 @@ name: Spell check
 
 on:
   workflow_call:
+    inputs:
+      local-ci-decisions:
+        description: Verified receipt decisions from pull request CI.
+        type: string
+        default: '{}'
 
 permissions:
   contents: read
@@ -24,6 +29,16 @@ jobs:
           persist-credentials: false
 
       - name: Check for typos
+        id: typos
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / Spelling / Check for typos'].substituted != true }}
         uses: crate-ci/typos@7f9d0819ca1c008ade73f4b41fa9d258d48f605b # v1.51.1
         with:
           config: ./.github/typos.toml
+
+      - name: Report local CI
+        if: ${{ always() && fromJSON(inputs.local-ci-decisions)['CI / Spelling / Check for typos'] != null }}
+        continue-on-error: true
+        uses: $/actions/local-ci-receipts
+        with:
+          decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)['CI / Spelling / Check for typos']) }}
+          ci-outcomes: ${{ steps.typos.outcome }}

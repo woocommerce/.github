@@ -8,6 +8,8 @@ name: Pull request CI
 # trigger, the concurrency group and the `Required checks` job that branch protection requires,
 # which passes only when this workflow succeeded.
 #
+# Before enabling local CI receipts, see the opt-in requirements in README.md.
+#
 #   ci:
 #     name: CI
 #     permissions:
@@ -17,7 +19,7 @@ name: Pull request CI
 #       checks: read
 #     uses: woocommerce/.github/.github/workflows/plugin-pr-ci.yml@<commit SHA>
 #     with:
-#       local-ci-receipts: true
+#       local-ci-receipts: false
 #       slack-channel: '#team-ci'
 #     secrets:
 #       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
@@ -27,7 +29,7 @@ on:
   workflow_call:
     inputs:
       local-ci-receipts:
-        description: Verify local CI receipts for eligible same-repository draft pull requests.
+        description: Verify local CI receipts for eligible same-repository pull requests.
         type: boolean
         default: false
       slack-channel:
@@ -50,7 +52,7 @@ jobs:
       name: Local CI receipts
       needs: changes
       # Exercise the entire Actions workflow after changes to its inputs.
-      if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.workflows == 'false' }}
+      if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.workflows == 'false' }}
       runs-on: ubuntu-latest
       timeout-minutes: 2
       continue-on-error: true

@@ -42,7 +42,7 @@ function setup(options = {}) {
 		sha: mergeSha,
 		eventName: options.eventName ?? 'pull_request',
 		payload: {pull_request: {
-			draft: options.draft ?? true,
+			draft: options.draft ?? false,
 			base: {sha: baseSha, ref: 'trunk', repo: {full_name: fullName}},
 			head: {sha: headSha, repo: {full_name: options.sourceRepo ?? fullName}},
 			user: {login: 'octocat'},
@@ -106,8 +106,8 @@ function setup(options = {}) {
 	return {calls, outputs, logs, run: () => lookup({context, github, core, disabled: options.disabled, frontend: options.frontend, privatePhpstan: options.privatePhpstan})};
 }
 
-test('accepts a passing receipt after reading both configs and the author permission', async () => {
-	const fixture = setup();
+test('accepts a passing receipt on a ready PR after checking both configs and the author permission', async () => {
+	const fixture = setup({draft: false});
 	await fixture.run();
 	assert.deepEqual(JSON.parse(fixture.outputs.receipts), {
 		[codingStandards]: {substituted: true, id: 42},
@@ -122,9 +122,17 @@ test('accepts a passing receipt after reading both configs and the author permis
 	]);
 });
 
+test('accepts a passing receipt on a draft PR', async () => {
+	const fixture = setup({draft: true});
+	await fixture.run();
+	assert.deepEqual(JSON.parse(fixture.outputs.receipts), {
+		[codingStandards]: {substituted: true, id: 42},
+	});
+});
+
 for (const [label, opts] of [
 	['kill switch', {disabled: '1'}],
-	['a ready-for-review PR', {draft: false}],
+	['a base-branch push', {eventName: 'push'}],
 	['merge group', {eventName: 'merge_group'}],
 	['fork', {sourceRepo: 'somebody/plugin'}],
 	['unconfigured repo', {noConfig: true}],
@@ -160,7 +168,7 @@ for (const [label, opts] of [
 		const fixture = setup(opts);
 		await fixture.run();
 		assert.deepEqual(JSON.parse(fixture.outputs.receipts), {});
-		if (opts.disabled || opts.eventName || opts.sourceRepo || opts.draft === false) {
+		if (opts.disabled || opts.eventName || opts.sourceRepo) {
 			assert.deepEqual(fixture.calls, []);
 		}
 	});
@@ -273,12 +281,20 @@ test('receipt names match the plugin workflows', () => {
 	assert.deepEqual(new Set(fixedJobNames), new Set([js, phpstan, spelling]));
 });
 
-test('PR CI only looks up receipts on drafts without workflow changes', () => {
+test('PR CI looks up receipts only on opted-in same-repo PRs without workflow changes', () => {
 	for (const filename of prWorkflows) {
-		const lookup = /^    local-ci:\n([\s\S]*?)(?=^    changes:)/m.exec(workflowSource(filename))?.[1] ?? '';
+		const source = workflowSource(filename);
+		const input = /^      local-ci-receipts:\n((?:^ {8}.+\n)+)/m.exec(source)?.[1] ?? '';
+		const lookup = /^    local-ci:\n([\s\S]*?)(?=^    changes:)/m.exec(source)?.[1] ?? '';
+		const condition = /^      if: \$\{\{ (.+) }}$/m.exec(lookup)?.[1] ?? '';
+		assert.match(input, /^        default: false$/m, filename);
 		assert.match(lookup, /^      needs: changes$/m, filename);
-		assert.match(lookup, /^      if: .*github\.event\.pull_request\.draft == true/m, filename);
-		assert.match(lookup, /^      if: .*needs\.changes\.outputs\.workflows == 'false'/m, filename);
+		assert.deepEqual(new Set(condition.split(' && ')), new Set([
+			'inputs.local-ci-receipts',
+			"github.event_name == 'pull_request'",
+			'github.event.pull_request.head.repo.full_name == github.repository',
+			"needs.changes.outputs.workflows == 'false'",
+		]), filename);
 	}
 });
 

@@ -94,7 +94,7 @@ async function collect({context, github, disabled, frontend, privatePhpstan}) {
 	const repository = `${context.repo.owner}/${context.repo.repo}`;
 	const pr = context.payload.pull_request;
 	const receiptsAllowed = ['', '0', 'false', 'off', 'no'].includes(String(disabled ?? '').trim().toLowerCase());
-	if (!receiptsAllowed || context.eventName !== 'pull_request' || pr?.draft !== true ||
+	if (!receiptsAllowed || context.eventName !== 'pull_request' ||
 		pr?.head?.repo?.full_name !== repository || pr.base?.repo?.full_name !== repository) {
 		return {};
 	}

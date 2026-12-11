@@ -15,6 +15,8 @@ name: Pull request CI
 # way (plugin-phpstan-private-deps.yml).
 # https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
 #
+# Before enabling local CI receipts, see the opt-in requirements in README.md.
+#
 #   ci:
 #     name: CI
 #     permissions:
@@ -32,7 +34,7 @@ on:
   workflow_call:
     inputs:
       local-ci-receipts:
-        description: Verify local CI receipts for eligible same-repository draft pull requests.
+        description: Verify local CI receipts for eligible same-repository pull requests.
         type: boolean
         default: false
       slack-channel:
@@ -52,7 +54,7 @@ jobs:
       name: Local CI receipts
       needs: changes
       # Exercise the entire Actions workflow after changes to its inputs.
-      if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.workflows == 'false' }}
+      if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.workflows == 'false' }}
       runs-on: ubuntu-latest
       timeout-minutes: 2
       continue-on-error: true

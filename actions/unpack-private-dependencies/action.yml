@@ -48,13 +48,19 @@ runs:
         key: ${{ inputs.cache-key }}
         path: ${{ runner.temp }}/private-dependencies
 
-    # The cleanup job deletes the cache when the run ends, except a failed pull request run's for 6 hours.
-    # A job rerun after that finds no cache: say how to rerun instead of failing on the cache miss.
+    # Cleanup runs after the suites finish. If a pull request suite fails or is cancelled,
+    # a later run can delete the cache once it is more than six hours old.
     - name: Check the private dependencies
       if: steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        KEY: ${{ inputs.cache-key }}
       run: |
-        echo "::error::This run's private dependencies cache is gone, so the files can't be restored. Rerun the workflow with Re-run all jobs, which downloads them again."
+        if [[ "$KEY" == *"-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]; then
+          echo '::error::Could not restore the private dependencies cache for this attempt. Check the "Save the files to a cache for this run" step in the deps job.'
+        else
+          echo '::error::Could not restore the private dependencies cache from an earlier attempt. Choose "Re-run all jobs" to download the files again.'
+        fi
         exit 1
 
     - name: Unpack private plugins

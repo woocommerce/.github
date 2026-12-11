@@ -40,13 +40,28 @@ runs:
   using: composite
   steps:
     - name: Restore the private dependencies
+      id: restore
       if: inputs.cache-key != ''
       # The path and actions/cache version the broker's workflow saved it with: a cache matches only then.
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         key: ${{ inputs.cache-key }}
         path: ${{ runner.temp }}/private-dependencies
-        fail-on-cache-miss: true
+
+    # Cleanup runs after the suites finish. If a pull request suite fails or is cancelled,
+    # a later run can delete the cache once it is more than six hours old.
+    - name: Check the private dependencies
+      if: steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        KEY: ${{ inputs.cache-key }}
+      run: |
+        if [[ "$KEY" == *"-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]; then
+          echo '::error::Could not restore the private dependencies cache for this attempt. Check the "Save the files to a cache for this run" step in the deps job.'
+        else
+          echo '::error::Could not restore the private dependencies cache from an earlier attempt. Choose "Re-run all jobs" to download the files again.'
+        fi
+        exit 1
 
     - name: Unpack private plugins
       shell: bash

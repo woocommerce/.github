@@ -1,0 +1,157 @@
+name: Trunk CI
+
+# Default-branch CI for plugins with no private CI dependencies.
+#
+# name: Trunk CI
+# on:
+#   push:
+#     branches: [trunk] # Use the caller repository's default branch.
+#
+# jobs:
+#   ci:
+#     permissions:
+#       contents: read
+#       actions: read
+#     uses: woocommerce/.github/.github/workflows/plugin-trunk-ci.yml@<commit SHA>
+#     with:
+#       slack-channel: '#team-ci'
+#     secrets:
+#       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+on:
+  workflow_call:
+    inputs:
+      slack-channel:
+        description: Slack destination for CI failures. Leave blank to skip notifications.
+        type: string
+        required: false
+    secrets:
+      SLACK_WEBHOOK_URL:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    name: Read plugin metadata
+    if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      json: ${{ steps.config.outputs.json }}
+    steps:
+      - name: Read config.woo
+        id: config
+        uses: $/actions/read-plugin-config
+
+  spelling:
+    name: Spelling
+    needs: config
+    uses: ./.github/workflows/plugin-spell-check.yml
+
+  php-lint:
+    name: PHP
+    needs: config
+    uses: ./.github/workflows/plugin-php-lint.yml
+    with:
+      event-config: ${{ needs.config.outputs.json }}
+      base-ref: ${{ github.event.before }}
+
+  phpstan:
+    name: PHPStan
+    needs: config
+    uses: ./.github/workflows/plugin-phpstan.yml
+
+  js-lint:
+    name: JS Linting
+    needs: config
+    if: ${{ fromJSON(needs.config.outputs.json).capabilities.js }}
+    uses: ./.github/workflows/plugin-js-lint.yml
+
+  actionlint:
+    name: Workflow lint
+    needs: config
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint workflows
+        uses: $/actions/actionlint
+
+  php-tests:
+    name: PHP
+    needs: config
+    if: ${{ fromJSON(needs.config.outputs.json).capabilities.phpunit }}
+    uses: ./.github/workflows/plugin-phpunit.yml
+    with:
+      trusted-plugins: true
+
+  integration-tests:
+    name: PHP integration
+    needs: config
+    if: ${{ fromJSON(needs.config.outputs.json).capabilities.integration }}
+    uses: ./.github/workflows/plugin-phpunit.yml
+    with:
+      suite: integration
+      trusted-plugins: true
+
+  build_project:
+    name: Package
+    needs: config
+    uses: ./.github/workflows/plugin-build-zip.yml
+
+  plugin-check:
+    name: Plugin Check
+    needs: [config, build_project]
+    if: ${{ fromJSON(needs.config.outputs.json).capabilities.pluginCheck }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/plugin-check.yml
+    with:
+      event-config: ${{ needs.config.outputs.json }}
+      artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+      source-sha: ${{ needs.build_project.outputs.source-sha }}
+      expected-source-sha: ${{ github.sha }}
+      sha256: ${{ needs.build_project.outputs.sha256 }}
+
+  e2e-tests:
+    name: E2E tests
+    needs: [config, build_project]
+    if: ${{ fromJSON(needs.config.outputs.json).capabilities.e2e }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/plugin-e2e.yml
+    with:
+      event-config: ${{ needs.config.outputs.json }}
+      artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+      source-sha: ${{ needs.build_project.outputs.source-sha }}
+      sha256: ${{ needs.build_project.outputs.sha256 }}
+      trusted-plugins: true
+
+  results:
+    name: Check results
+    needs: [config, spelling, php-lint, phpstan, js-lint, actionlint, php-tests, integration-tests, build_project, plugin-check, e2e-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the pushed commit's results
+        uses: $/actions/check-trunk-results
+        with:
+          results: ${{ toJSON(needs) }}
+      - name: Report failure
+        if: ${{ !cancelled() && failure() && needs.config.result != 'skipped' }}
+        continue-on-error: true
+        uses: $/actions/notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        with:
+          slack-channel: ${{ inputs.slack-channel }}
+          status: failure
+          message: "${{ github.repository }} trunk CI <{{workflowRunUrl}}|{{runId}}> failed for <${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}|{{shortSha}}>."

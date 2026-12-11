@@ -7,6 +7,7 @@ Plugin repositories keep the event triggers, required checks, and repository set
 | Plugin caller | Trigger | Shared workflow |
 | --- | --- | --- |
 | `ci.yml` | Pull request | `plugin-pr-ci.yml` |
+| `ci-trunk.yml` | Push to the default branch | `plugin-trunk-ci.yml` or `plugin-trunk-ci-private-deps.yml` |
 | `ci-cron.yml` and `ci-cron-qit.yml` | Schedule or manual dispatch | `plugin-cron-ci.yml` and `plugin-cron-qit.yml` |
 | `manual-ci.yml` | Manual dispatch | `plugin-test-runner.yml` or `plugin-test-runner-private-deps.yml` |
 | `release-start.yml` | Manual dispatch | `plugin-release-start.yml` |
@@ -45,6 +46,18 @@ Set `config.woo.zip.phpCompatibility.testVersion` to a PHP range such as `7.4-8.
 The preview workflow verifies the production ZIP and renders `tests/playground/comment.md` from the tested PR commit in the run summary. It also updates the PR comment on same-repository PRs, except Dependabot PRs. The template can use `$README_URL`, `$PLUGIN_SLUG`, `$PR_NUMBER`, and `$GITHUB_RUN_ID`. The GitHub download uses `$BUILD_URL` and `$BUILD_EXPIRES`.
 
 Public repositories can pass `playground-files` to package the listed PHP fixtures alongside the ZIP. Put the browser blueprint in `tests/playground/blueprint-browser.json` with `__ARTIFACT_URL__` as the `unzip` step's `zipFile.url` and use `$PLAYGROUND_URL` in the comment. The proxy link includes the workflow name, so keep the caller named `Test the build`.
+
+## Default-branch CI
+
+Call the trunk workflow on every push to the plugin's default branch. Each run checks the pushed SHA without local receipts or PR path filters and uses the regular PHP test matrix. PHP lint passes the previous branch tip to `composer check:php` and tries to fetch it if checkout missed it. If that commit is unavailable, for example after recreating the branch, checks that need a comparison base can fail. The `Check results` job fails when an applicable check fails, is cancelled, or skips.
+
+Use `plugin-trunk-ci.yml` for plugins without private CI dependencies. Give the caller `contents: read` and `actions: read`.
+
+Use `plugin-trunk-ci-private-deps.yml` only in private repositories. Confirm that repository Actions settings disable workflows from fork PRs before setting `fork-pr-workflows-disabled: true`, and keep that setting disabled while the workflow is in use. The broker cache is readable from other refs until cleanup. Grant the caller `contents: read`, `id-token: write`, and `actions: write`. List the private dependencies and versions used by both PHP suites, PHPStan and E2E in `.github/a8c-apps.json`. PR CI's unit suite uses no broker downloads, so a repo set up for PR CI may need to add unit test dependencies. Include the broker workflow if the consumer sets `downloadWorkflows`.
+
+The broker workflow deletes the current run's cache after its consumers finish. It also deletes caches that completed trunk run attempts left behind. Use **Re-run all jobs** when retrying a broker run.
+
+Wire the caller without path filters or branch-wide concurrency so each push gets its own run. Verify the first run on the default branch. Forward the Slack channel and webhook if the team wants failure notifications.
 
 ## Local changelog and version checks
 

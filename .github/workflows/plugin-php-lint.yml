@@ -16,6 +16,10 @@ on:
         default: ''
       checkout-ref:
         type: string
+      base-ref:
+        description: Previous branch commit for changed-line checks on a push.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -59,6 +63,17 @@ jobs:
           # SARB baselines and phpcs-changed compare against the base branch.
           fetch-depth: 0
 
+      - name: Fetch the previous push commit if missing
+        if: inputs.base-ref != ''
+        env:
+          PUSH_BASE_REF: ${{ inputs.base-ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$PUSH_BASE_REF" != 0000000000000000000000000000000000000000 ]] && ! git cat-file -e "$PUSH_BASE_REF^{commit}"; then
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin "$PUSH_BASE_REF" ||
+              echo "::warning::Could not fetch the previous branch commit. Checks that need it may fail."
+          fi
+
       - name: Set up PHP and the Composer cache
         uses: $/actions/setup-plugin-env
         with:
@@ -82,7 +97,7 @@ jobs:
       # The repository's PHP gate: syntax, PHPCS (baseline or changed lines) and any compatibility checks.
       - name: Run PHP checks
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ inputs.base-ref || github.event.pull_request.base.sha }}
         run: composer check:php
 
       - name: Run repository PHP checks

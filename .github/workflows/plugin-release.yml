@@ -389,7 +389,9 @@ jobs:
 
     # config.woo.release.target "woocommerce.com": submit the released archive to the marketplace.
     submit-deployment:
-        if: ${{ fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
+        if: >-
+          ${{ !failure() && !cancelled() && needs.release.result == 'success' &&
+            fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
         name: Submit to WooCommerce.com
         needs: [release, check-versions]
         runs-on: ubuntu-latest
@@ -462,6 +464,7 @@ jobs:
               run: bash "$RELEASE_TOOLS/deploy.sh" submit
 
     deploy:
+        if: ${{ !failure() && !cancelled() && needs.submit-deployment.result == 'success' }}
         name: Confirm deployment
         needs: [submit-deployment, release, check-versions]
         runs-on: ubuntu-latest
@@ -483,7 +486,9 @@ jobs:
     # is set. Without it, the job finishes after the artifact checks and the release ends at the
     # GitHub release created above.
     deploy-wporg:
-        if: ${{ fromJSON(needs.check-versions.outputs.config).release.target == 'wordpress.org' }}
+        if: >-
+          ${{ !failure() && !cancelled() && needs.release.result == 'success' &&
+            fromJSON(needs.check-versions.outputs.config).release.target == 'wordpress.org' }}
         name: Deploy to WordPress.org
         needs: [ release, check-versions, build_project ]
         runs-on: ubuntu-latest
@@ -598,7 +603,9 @@ jobs:
                 fi
 
     update_translations:
-        if: ${{ fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
+        if: >-
+          ${{ !failure() && !cancelled() && needs.deploy.result == 'success' &&
+            fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
         name: Update Translations
         needs: [ release, deploy, check-versions ]
         runs-on: ubuntu-latest

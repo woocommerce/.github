@@ -261,7 +261,7 @@ jobs:
     deps-cleanup:
         name: Delete private dependencies
         needs: [deps, e2e-tests]
-        if: ${{ always() && needs.deps.outputs.cache-key != '' }}
+        if: ${{ always() && needs.deps.result != 'skipped' }}
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions:
@@ -270,13 +270,27 @@ jobs:
           - shell: bash
             env:
               GH_TOKEN: ${{ github.token }}
-              KEY: ${{ needs.deps.outputs.cache-key }}
             run: |
+              # The broker can save the cache before it reports its key. Clean up all attempts of this run.
+              cache_ids=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/caches" \
+                -f ref="$GITHUB_REF" -f key="private-dependencies-$GITHUB_RUN_ID-" -F per_page=100 \
+                --jq '.actions_caches[].id')
               deleted=0
-              gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" || deleted=$?
+              while IFS= read -r id; do
+                [[ -n "$id" ]] || continue
+                if ! response=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" 2>&1); then
+                  # Another run's stale cache sweep can remove this cache first.
+                  if [[ "$response" != *'(HTTP 404)'* ]]; then
+                    echo "::error::Couldn't delete private dependency cache $id."
+                    printf '%s\n' "$response" >&2
+                    deleted=1
+                  fi
+                fi
+              done <<< "$cache_ids"
+
               # Sweep any caches that survived an earlier run.
-              gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
-                --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
+              gh cache list --repo "$GITHUB_REPOSITORY" --key "private-dependencies-" --limit 100 --json id,createdAt \
+                --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .id' |
                 while read -r old; do
                   gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
                 done || echo "::warning::Couldn't list old caches to delete."

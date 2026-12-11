@@ -15,10 +15,16 @@ on:
         description: Pinned release commit.
         type: string
         required: true
-      product-id:
-        description: WooCommerce.com product ID from reviewed trunk metadata.
+      release-target:
+        description: Release destination from reviewed trunk metadata.
         type: string
-        required: true
+        default: woocommerce.com
+      product-id:
+        description: Product ID for a WooCommerce.com release.
+        type: string
+      wp-org-slug:
+        description: Plugin slug for a WordPress.org release.
+        type: string
       artifact-id:
         description: ID of the tested QIT package archive artifact.
         type: string
@@ -68,7 +74,9 @@ jobs:
           PACKAGE_SHA256: ${{ inputs.sha256 }}
           PLUGIN_SLUG: ${{ inputs.slug }}
           PRODUCT_ID: ${{ inputs.product-id }}
+          RELEASE_TARGET: ${{ inputs.release-target }}
           RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
           RELEASE_VERSION: ${{ inputs.version }}
           SOURCE_SHA: ${{ inputs.source-sha }}
+          WP_ORG_SLUG: ${{ inputs.wp-org-slug }}
         run: bash "$RELEASE_TOOLS/qit-publish.sh"

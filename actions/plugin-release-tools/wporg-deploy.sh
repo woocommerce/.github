@@ -8,6 +8,7 @@
 #            content fails, because SVN tags are never overwritten.
 #   confirm  Waits until WordPress.org offers <version>. With release confirmation enabled,
 #            that happens only after a committer confirms the release.
+#   current-version  Prints the version currently offered by the WordPress.org plugin API.
 #
 # WPORG_SVN_URL and WPORG_API_URL let a local SVN repository and API stand in when testing.
 
@@ -27,13 +28,24 @@ if [[ ! "$SLUG" =~ ^[a-z0-9-]+$ ]]; then
   exit 1
 fi
 
+published_version() {
+  local response
+  response=$(curl --silent --show-error --fail --max-time 30 --get \
+    --data-urlencode action=plugin_information --data-urlencode "request[slug]=$SLUG" \
+    --data-urlencode 'request[fields][sections]=0' "$API_URL") || return 1
+  jq -er '.version | strings | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' <<< "$response"
+}
+
+if [[ "$mode" == current-version ]]; then
+  published_version
+  exit $?
+fi
+
 if [[ "$mode" == confirm ]]; then
   # The plugin API refreshes a few minutes after a release; past that, confirmation is pending.
   deadline=$((SECONDS + ${WPORG_CONFIRM_SECONDS:-600}))
   while :; do
-    version=$(curl --silent --show-error --fail --max-time 30 --get \
-      --data-urlencode action=plugin_information --data-urlencode "request[slug]=$SLUG" \
-      --data-urlencode 'request[fields][sections]=0' "$API_URL" | jq -r '.version | strings') || version=
+    version=$(published_version) || version=
     if [[ "$version" == "$RELEASE_VERSION" ]]; then
       echo "WordPress.org is offering version ${RELEASE_VERSION}."
       exit 0
@@ -46,7 +58,7 @@ if [[ "$mode" == confirm ]]; then
 fi
 
 if [[ "$mode" != prepare || ! "$RELEASE_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
-  echo "Pass prepare with a release version and SHA-256, or confirm with a release version." >&2
+  echo "Pass prepare with a release version and SHA-256, or confirm or current-version with a release version." >&2
   exit 1
 fi
 

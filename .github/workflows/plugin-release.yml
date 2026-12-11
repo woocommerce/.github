@@ -36,7 +36,7 @@ on:
         type: string
         required: false
       publish-qit-package:
-        description: Prepare and publish a versioned QIT E2E package after a WooCommerce.com release.
+        description: Prepare and publish a versioned QIT E2E package after a WooCommerce.com or WordPress.org release.
         type: boolean
         default: false
     secrets:
@@ -218,7 +218,11 @@ jobs:
           ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     prepare-qit-package:
-        if: ${{ inputs.publish-qit-package && fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
+        if: >-
+          ${{ inputs.publish-qit-package &&
+              (fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' ||
+               (fromJSON(needs.check-versions.outputs.config).release.target == 'wordpress.org' &&
+                fromJSON(needs.check-versions.outputs.config).release.wpOrgSlug != '')) }}
         name: Prepare QIT test package
         needs: [check-versions, build_project]
         permissions:
@@ -579,9 +583,12 @@ jobs:
                 fi
 
     publish-qit-package:
-        if: ${{ !cancelled() && needs.prepare-qit-package.result == 'success' && needs.deploy.result == 'success' && needs.merge-release.result == 'success' }}
+        if: >-
+          ${{ !cancelled() && needs.prepare-qit-package.result == 'success' &&
+              (needs.deploy.result == 'success' || needs.deploy-wporg.result == 'success') &&
+              needs.merge-release.result == 'success' }}
         name: Publish QIT test package
-        needs: [ check-versions, build_project, release, deploy, prepare-qit-package, merge-release, update_translations, roll-milestone ]
+        needs: [ check-versions, build_project, release, deploy, deploy-wporg, prepare-qit-package, merge-release, update_translations, roll-milestone ]
         permissions:
           actions: read
           contents: read
@@ -590,7 +597,9 @@ jobs:
           slug: ${{ needs.build_project.outputs.slug }}
           version: ${{ needs.release.outputs.version }}
           source-sha: ${{ needs.check-versions.outputs.commit }}
+          release-target: ${{ fromJSON(needs.check-versions.outputs.config).release.target }}
           product-id: ${{ fromJSON(needs.check-versions.outputs.config).release.productId }}
+          wp-org-slug: ${{ fromJSON(needs.check-versions.outputs.config).release.wpOrgSlug }}
           artifact-id: ${{ needs.prepare-qit-package.outputs.artifact-id }}
           sha256: ${{ needs.prepare-qit-package.outputs.sha256 }}
         secrets:

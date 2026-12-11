@@ -155,8 +155,17 @@ MOCK
 cat > mock-bin/curl <<'MOCK'
 #!/usr/bin/env bash
 set -eu
-[[ ${!#} == https://woocommerce.com/wp-json/helper/1.0/info ]]
-jq -cn --arg version "${MARKETPLACE_VERSION:-$RELEASE_VERSION}" '{$version}'
+case ${!#} in
+    https://woocommerce.com/wp-json/helper/1.0/info)
+        [[ "$*" == *"product_id=$PRODUCT_ID"* ]]
+        jq -cn --arg version "${MARKETPLACE_VERSION:-$RELEASE_VERSION}" '{$version}'
+        ;;
+    https://api.wordpress.org/plugins/info/1.2/)
+        [[ "$*" == *"request[slug]=wporg-example"* ]]
+        jq -cn --arg version "${WPORG_VERSION:-$RELEASE_VERSION}" '{$version}'
+        ;;
+    *) exit 2 ;;
+esac
 MOCK
 
 chmod +x mock-bin/*
@@ -203,4 +212,23 @@ MARKETPLACE_VERSION=2.3.5 bash "$tools/qit-publish.sh"
 rm -- "$REGISTRY/$RELEASE_VERSION.zip"
 expect_failure 'checksum did NOT match' env CORRUPT_DOWNLOAD=true bash "$tools/qit-publish.sh"
 [[ $(cat "$QIT_CALLS") == "$RELEASE_VERSION" ]]
+rm -- "$REGISTRY/$RELEASE_VERSION.zip" "$REGISTRY/latest.zip"
+: > "$QIT_CALLS"
+expect_failure 'Expected a WooCommerce.com or WordPress.org release target' env RELEASE_TARGET=unknown bash "$tools/qit-publish.sh"
+expect_failure 'Expected a WooCommerce.com product ID' env PRODUCT_ID= bash "$tools/qit-publish.sh"
+expect_failure 'Expected a WordPress.org plugin slug' env RELEASE_TARGET=wordpress.org WP_ORG_SLUG= bash "$tools/qit-publish.sh"
+[[ ! -s "$QIT_CALLS" ]]
+export RELEASE_TARGET=wordpress.org WP_ORG_SLUG=wporg-example
+# A distinct WordPress.org slug confirms the deployment without changing the QIT namespace.
+MARKETPLACE_VERSION=2.3.3 bash "$tools/qit-publish.sh"
+[[ $(cat "$QIT_CALLS") == "$RELEASE_VERSION"$'\nlatest' ]]
+cmp "$REGISTRY/$RELEASE_VERSION.zip" "$REGISTRY/latest.zip"
+: > "$QIT_CALLS"
+printf 'newer release archive\n' > "$REGISTRY/latest.zip"
+WPORG_VERSION=2.3.5 bash "$tools/qit-publish.sh"
+grep -qxF 'newer release archive' "$REGISTRY/latest.zip"
+grep -qF 'WordPress.org offers 2.3.5. Skipped promotion' "$GITHUB_STEP_SUMMARY"
+expect_failure 'WordPress.org has not confirmed' env WPORG_VERSION=2.3.3 bash "$tools/qit-publish.sh"
+expect_failure 'Could not verify the current WordPress.org release' env WPORG_VERSION=unknown bash "$tools/qit-publish.sh"
+[[ ! -s "$QIT_CALLS" ]]
 printf 'QIT package release checks passed.\n'

@@ -112,15 +112,15 @@ QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks
 
 See the plugin's `AGENTS.md` for release steps and local commands. [Start Release](.github/workflows/plugin-release-start.yml) prepares the branch and opens the release PR. [Publish release](.github/workflows/plugin-release.yml) uses the verified candidate. Use **Re-run failed jobs** for a publish retry once the candidate has been pinned.
 
-## Publishing QIT E2E packages with Marketplace releases
+## Publishing QIT E2E packages with releases
 
-Set `with.publish-qit-package: true` on the caller's `plugin-release.yml` job and forward its `ORG_PARTNER_SECRET` alongside `ORG_PARTNER_USER`. Use the QIT partner account that owns the plugin's namespace.
+Set `with.publish-qit-package: true` on the caller's `plugin-release.yml` job and forward its `ORG_PARTNER_SECRET` alongside `ORG_PARTNER_USER`. Use the QIT partner account that owns the plugin's namespace. For WordPress.org releases, set `config.woo.release.wpOrgSlug` so the workflow can confirm deployment.
 
 The release checkout must provide `tests/qit/build.cjs`. The builder prints the path of a fresh directory under `TMPDIR` containing the public test files and locked runtime dependencies. Its root `qit-test.json` declares `<slug>/e2e` with relative `test.results.ctrf-json` and `test.results.blob-dir` paths. The Playwright runner writes both reports.
 
 The preparation job builds from the pinned release commit and tests an extraction of the archive against the verified production ZIP. It records browser assertion failures in the job summary. The package must run browser tests, complete its setup and teardown, and generate both reports. The existing release checks still gate deployment.
 
-The final job downloads the tested archive after WooCommerce.com confirms the release and the release PR is merged. It verifies the package published under the plugin version, then promotes the same bytes to `:latest` if WooCommerce.com still offers that version. Use **Re-run failed jobs** to retry the upload from the tested artifact. A numbered package with a different checksum fails the retry.
+The final job downloads the tested archive after WooCommerce.com or WordPress.org confirms the release and the release PR is merged. It verifies the package published under the plugin version, then promotes the same bytes to `:latest` if the release destination still offers that version. Use **Re-run failed jobs** to retry the upload from the tested artifact. A numbered package with a different checksum fails the retry.
 
 ## Running QIT E2E packages in Cron QIT
 

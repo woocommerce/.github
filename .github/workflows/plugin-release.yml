@@ -256,6 +256,7 @@ jobs:
           checkout-ref: ${{ needs.check-versions.outputs.commit }}
           trusted-plugins: true
           private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+          require-current-attempt-cache: true
 
     # Release runs from trunk, so other branches could restore the cache until it is deleted.
     deps-cleanup:

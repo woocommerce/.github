@@ -329,7 +329,7 @@ jobs:
           sha256: ${{ needs.build_project.outputs.sha256 }}
 
     release:
-        # Require a successful E2E result when enabled, including when a failed download skips it.
+        # When E2E is enabled, a skipped E2E job cannot satisfy the release gate.
         if: >-
           ${{ !failure() && !cancelled() &&
             needs.build_project.result == 'success' &&

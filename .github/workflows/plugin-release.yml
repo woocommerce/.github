@@ -36,7 +36,7 @@ on:
         type: string
         required: false
       publish-qit-package:
-        description: Prepare and publish a versioned QIT E2E package after a WooCommerce.com release.
+        description: Prepare and publish a versioned QIT E2E package after a WooCommerce.com or WordPress.org release.
         type: boolean
         default: false
     secrets:
@@ -79,6 +79,7 @@ jobs:
           commit: ${{ steps.candidate.outputs.commit }}
           pull-request: ${{ steps.candidate.outputs.pull-request }}
           config: ${{ steps.config.outputs.json }}
+          publish-qit-package: ${{ steps.qit-package.outputs.enabled }}
 
         permissions:
           actions: read
@@ -156,6 +157,21 @@ jobs:
               with:
                 checkout: 'false'
 
+            - name: Check QIT package publishing
+              id: qit-package
+              if: inputs.publish-qit-package
+              env:
+                RELEASE_TARGET: ${{ fromJSON(steps.config.outputs.json).release.target }}
+                WP_ORG_SLUG: ${{ fromJSON(steps.config.outputs.json).release.wpOrgSlug }}
+              run: |
+                if [[ "$RELEASE_TARGET" == wordpress.org && -z "$WP_ORG_SLUG" ]]; then
+                  message='QIT package publishing skipped. Set config.woo.release.wpOrgSlug to enable it for WordPress.org releases.'
+                  printf '::warning::%s\n' "$message"
+                  printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+                elif [[ "$RELEASE_TARGET" == woocommerce.com || "$RELEASE_TARGET" == wordpress.org ]]; then
+                  echo "enabled=true" >> "$GITHUB_OUTPUT"
+                fi
+
             - name: Load release tools
               id: tools
               uses: $/actions/plugin-release-tools
@@ -218,7 +234,7 @@ jobs:
           ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     prepare-qit-package:
-        if: ${{ inputs.publish-qit-package && fromJSON(needs.check-versions.outputs.config).release.target == 'woocommerce.com' }}
+        if: needs.check-versions.outputs.publish-qit-package == 'true'
         name: Prepare QIT test package
         needs: [check-versions, build_project]
         permissions:
@@ -579,9 +595,12 @@ jobs:
                 fi
 
     publish-qit-package:
-        if: ${{ !cancelled() && needs.prepare-qit-package.result == 'success' && needs.deploy.result == 'success' && needs.merge-release.result == 'success' }}
+        if: >-
+          ${{ !cancelled() && needs.prepare-qit-package.result == 'success' &&
+              (needs.deploy.result == 'success' || needs.deploy-wporg.result == 'success') &&
+              needs.merge-release.result == 'success' }}
         name: Publish QIT test package
-        needs: [ check-versions, build_project, release, deploy, prepare-qit-package, merge-release, update_translations, roll-milestone ]
+        needs: [ check-versions, build_project, release, deploy, deploy-wporg, prepare-qit-package, merge-release, update_translations, roll-milestone ]
         permissions:
           actions: read
           contents: read
@@ -590,7 +609,9 @@ jobs:
           slug: ${{ needs.build_project.outputs.slug }}
           version: ${{ needs.release.outputs.version }}
           source-sha: ${{ needs.check-versions.outputs.commit }}
+          release-target: ${{ fromJSON(needs.check-versions.outputs.config).release.target }}
           product-id: ${{ fromJSON(needs.check-versions.outputs.config).release.productId }}
+          wp-org-slug: ${{ fromJSON(needs.check-versions.outputs.config).release.wpOrgSlug }}
           artifact-id: ${{ needs.prepare-qit-package.outputs.artifact-id }}
           sha256: ${{ needs.prepare-qit-package.outputs.sha256 }}
         secrets:

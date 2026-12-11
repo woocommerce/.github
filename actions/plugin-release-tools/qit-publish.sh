@@ -13,6 +13,19 @@ if [[ ! "$PLUGIN_SLUG" =~ ^[a-z0-9][a-z0-9-]*$ ||
       ! "$PACKAGE_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
     fail "Expected a package namespace, release version, source commit, and SHA-256 digest."
 fi
+case "${RELEASE_TARGET:-}" in
+    woocommerce.com)
+        [[ ${PRODUCT_ID:-} =~ ^[1-9][0-9]*$ ]] || fail "Expected a WooCommerce.com product ID."
+        version_script=deploy.sh
+        release_host=WooCommerce.com
+        ;;
+    wordpress.org)
+        [[ ${WP_ORG_SLUG:-} =~ ^[a-z0-9-]+$ ]] || fail "Expected a WordPress.org plugin slug."
+        version_script=wporg-deploy.sh
+        release_host=WordPress.org
+        ;;
+    *) fail "Expected a WooCommerce.com or WordPress.org release target." ;;
+esac
 printf '%s  %s\n' "$PACKAGE_SHA256" "$PACKAGE_ARCHIVE" | sha256sum --check -
 package="$PLUGIN_SLUG/e2e"
 if ! unzip -p "$PACKAGE_ARCHIVE" qit-test.json | jq -e --arg package "$package" '
@@ -79,15 +92,15 @@ printf 'Verified QIT package `%s` from commit `%s`, SHA-256 `%s`.\n' \
 latest="$package:latest"
 digest=$(registry_digest "$latest") || fail "Could not check the QIT registry for $latest."
 
-# Check Marketplace immediately before promotion so an older retry cannot move latest.
+# Check the live release immediately before promotion so an older retry cannot move latest.
 tools=$(dirname -- "${BASH_SOURCE[0]}")
-current=$(bash "$tools/deploy.sh" current-version) || fail "Could not verify the current Marketplace release."
+current=$(bash "$tools/$version_script" current-version) || fail "Could not verify the current $release_host release."
 if [[ "$current" != "$RELEASE_VERSION" ]]; then
     if [[ $(printf '%s\n' "$current" "$RELEASE_VERSION" | sort -V | tail -n 1) != "$current" ]]; then
-        fail "WooCommerce.com has not confirmed $RELEASE_VERSION as the current release."
+        fail "$release_host has not confirmed $RELEASE_VERSION as the current release."
     fi
-    printf 'WooCommerce.com offers %s. Skipped promotion of %s to `:latest`.\n' \
-        "$current" "$numbered" >> "$GITHUB_STEP_SUMMARY"
+    printf '%s offers %s. Skipped promotion of %s to `:latest`.\n' \
+        "$release_host" "$current" "$numbered" >> "$GITHUB_STEP_SUMMARY"
     exit 0
 fi
 

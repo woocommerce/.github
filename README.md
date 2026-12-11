@@ -110,7 +110,13 @@ QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks
 2. Start with Bookings Availability. Exercise the required contexts, a PR with explicit test versions, and any scheduled or manual path the change touches.
 3. Check repository-specific behavior in Accommodation Bookings, the Back in Stock Notifications Migrator, Coupon Campaigns, and Product Bundles. Then roll out to the remaining plugins.
 
-See the plugin's `AGENTS.md` for release steps and local commands. [Start Release](.github/workflows/plugin-release-start.yml) prepares the branch and opens the release PR. [Publish release](.github/workflows/plugin-release.yml) uses the verified candidate. Use **Re-run failed jobs** for a publish retry once the candidate has been pinned.
+See the plugin's `AGENTS.md` for release steps and local commands. [Start Release](.github/workflows/plugin-release-start.yml) prepares the branch and opens the release PR. [Publish release](.github/workflows/plugin-release.yml) uses the verified candidate.
+
+When pinning this version of Publish release, give the caller's `publish` job `id-token: write` and `actions: write` and drop its `ORG_DOWNLOADS` mapping.
+
+For candidates that set `config.woo.e2e.privatePlugins`, list the private plugins in `.github/a8c-apps.json` on the default branch. The candidate's `bin/hooks/e2e-prepare.sh` reads them from `$WOO_PRIVATE_PLUGINS_DIR` or `$WOO_PRIVATE_PLUGIN_ZIPS_DIR`.
+
+If broker-backed E2E fails before publication, start a new **Publish release** run from trunk for the same release branch. The failed run deletes its private dependency cache and pins its candidate and ZIP for retries. Use **Re-run failed jobs** for a publishing, deployment, or QIT package publishing retry.
 
 ## Publishing QIT E2E packages with releases
 

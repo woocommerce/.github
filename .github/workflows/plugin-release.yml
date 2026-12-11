@@ -10,9 +10,10 @@ name: Publish release
 #   publish:
 #     name: Publish
 #     permissions:
-#       actions: read
+#       actions: write
 #       checks: read
 #       contents: write
+#       id-token: write
 #       issues: write
 #       pull-requests: read
 #       statuses: read
@@ -40,9 +41,6 @@ on:
         type: boolean
         default: false
     secrets:
-      # Private plugin downloads for E2E.
-      ORG_DOWNLOADS:
-        required: false
       # WooCommerce.com deployment (Marketplace plugins).
       ORG_PARTNER_USER:
         required: false
@@ -80,6 +78,7 @@ jobs:
           pull-request: ${{ steps.candidate.outputs.pull-request }}
           config: ${{ steps.config.outputs.json }}
           publish-qit-package: ${{ steps.qit-package.outputs.enabled }}
+          private-e2e-plugins: ${{ steps.e2e-config.outputs.private-plugins }}
 
         permissions:
           actions: read
@@ -184,6 +183,24 @@ jobs:
                 CONFIG_READER: ${{ steps.config.outputs.reader }}
               run: bash "$RELEASE_TOOLS/check_versions.sh"
 
+            - name: Read release candidate E2E dependencies
+              id: e2e-config
+              if: ${{ fromJSON(steps.config.outputs.json).capabilities.e2e }}
+              working-directory: release-candidate
+              env:
+                CONFIG_READER: ${{ steps.config.outputs.reader }}
+              run: |
+                config=$(bash "$CONFIG_READER")
+                jq -r '"private-plugins=\(.e2e.privatePlugins)"' <<< "$config" >> "$GITHUB_OUTPUT"
+
+    deps:
+        name: Private dependencies
+        needs: [check-versions, build_project]
+        if: ${{ needs.check-versions.outputs.private-e2e-plugins == 'true' }}
+        permissions:
+          id-token: write
+        uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@1ac1d296d3f6dd3611bf950d8f6c392c6dd1208d # v1.0.1
+
     php-lint:
         name: PHP
         needs: check-versions
@@ -217,21 +234,49 @@ jobs:
           artifact-name: release-candidate-${{ github.run_attempt }}
 
     e2e-tests:
-        if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.e2e }}
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            fromJSON(needs.check-versions.outputs.config).capabilities.e2e &&
+            (needs.deps.result == 'success' || needs.deps.result == 'skipped') }}
         name: E2E tests
-        needs: [check-versions, build_project]
+        needs: [check-versions, build_project, deps]
         permissions:
           contents: read
           actions: read
-        uses: ./.github/workflows/plugin-e2e.yml
+        uses: ./.github/workflows/plugin-e2e-private-deps.yml
         with:
           artifact-id: ${{ needs.build_project.outputs.artifact-id }}
           source-sha: ${{ needs.build_project.outputs.source-sha }}
           sha256: ${{ needs.build_project.outputs.sha256 }}
           checkout-ref: ${{ needs.check-versions.outputs.commit }}
           trusted-plugins: true
-        secrets:
-          ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
+          private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+
+    # Release runs from trunk, so other branches could restore the cache until it is deleted.
+    deps-cleanup:
+        name: Delete private dependencies
+        needs: [deps, e2e-tests]
+        if: ${{ always() && needs.deps.outputs.cache-key != '' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+          actions: write
+        steps:
+          - shell: bash
+            env:
+              GH_TOKEN: ${{ github.token }}
+              KEY: ${{ needs.deps.outputs.cache-key }}
+            run: |
+              deleted=0
+              gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" || deleted=$?
+              # Sweep any caches that survived an earlier run.
+              gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
+                --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
+                while read -r old; do
+                  gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
+                done || echo "::warning::Couldn't list old caches to delete."
+              exit "$deleted"
 
     prepare-qit-package:
         if: needs.check-versions.outputs.publish-qit-package == 'true'
@@ -265,8 +310,11 @@ jobs:
           sha256: ${{ needs.build_project.outputs.sha256 }}
 
     release:
-        # Every check the plugin has must pass; checks it does not have are skipped.
-        if: ${{ !failure() && !cancelled() && needs.build_project.result == 'success' }}
+        # Require a successful E2E result when enabled, including when a failed download skips it.
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            (!fromJSON(needs.check-versions.outputs.config).capabilities.e2e || needs.e2e-tests.result == 'success') }}
         name: Release
         needs: [ check-release-archive, e2e-tests, build_project, check-versions ]
         runs-on: ubuntu-latest

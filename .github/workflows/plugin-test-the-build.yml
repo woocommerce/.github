@@ -217,11 +217,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           COMMENT: ${{ needs.preview.outputs.comment }}
         run: |
-          # A new push or base update may have replaced this merge commit while we built.
-          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .merge_commit_sha)
-          if [[ "$current" != "$GITHUB_SHA" ]]; then
+          # A new push supersedes this preview. A base update alone triggers no replacement.
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)
+          if [[ "$current" != "$PR_HEAD_SHA" ]]; then
             echo "::notice::Skipping a superseded preview."
             exit 0
           fi

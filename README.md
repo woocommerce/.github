@@ -68,7 +68,7 @@ Public repositories can pass `playground-files` to package the listed PHP fixtur
 
 To share a PR ZIP, keep `Test the build` as the caller and move the PR CI trigger types, `ci`, version check and `Required checks` jobs into that workflow. Keep the existing per-PR concurrency group and the preview's event and actor filters. A read-only `package` job calls `plugin-build-zip.yml` for ready PRs that get previews. Both `ci` (broker) and `preview` need that job and pass `pr-candidate: ${{ needs.package.result == 'success' && toJSON(needs.package.outputs) || '' }}`. Allow a skipped package with `!cancelled() && (needs.package.result == 'success' || needs.package.result == 'skipped')` alongside each job's existing conditions. This lets drafts build a preview and CI-only events build normally. A failed or cancelled package must not satisfy the required checks.
 
-Keep comment write permission on the preview caller alone. The shared ZIP must be from this workflow run and match the PR merge commit. Do not pass it to release jobs or combine it with `checkout-ref`.
+Keep the version check's `contents: read` permission and give comment write permission to the preview caller alone. When the pin supports QIT archive checks, set `check-qit-package: true` on the producing `package` job. CI verifies the shared ZIP without running its build steps again. The shared ZIP must be from this workflow run and match the PR merge commit. Do not pass it to release jobs or combine it with `checkout-ref`.
 
 ## Local changelog and version checks
 

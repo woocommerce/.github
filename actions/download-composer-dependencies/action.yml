@@ -1,0 +1,12 @@
+name: Download locked Composer dependencies
+description: Warm the Composer cache without running scripts or installers.
+inputs:
+  directory:
+    description: Directory containing composer.lock.
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: bash "$GITHUB_ACTION_PATH/download.sh"

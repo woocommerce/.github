@@ -118,6 +118,7 @@ jobs:
         needs: [config, php-tests, integration-tests]
         uses: ./.github/workflows/plugin-build-zip.yml
         with:
+          retry-downloads: true
           qit-derivative: ${{ fromJSON(needs.config.outputs.json).capabilities.qit }}
 
     # The jobs below need the package, which runs after PHPUnit and the integration suite with

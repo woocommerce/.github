@@ -252,7 +252,7 @@ grep -qF 'CTRF present, blob missing' "$GITHUB_STEP_SUMMARY"
 expect_failure 'must run browser tests' env SMOKE_MODE=download-fail bash "$tools/qit-prepare.sh" test
 [[ $(cat "$RUNNER_TEMP/runs") == e2e ]]
 grep -qF 'Download failed: HTTP 504' "$GITHUB_STEP_SUMMARY"
-! grep -qF 'example.com/secret' "$GITHUB_STEP_SUMMARY"
+if grep -qF 'example.com/secret' "$GITHUB_STEP_SUMMARY"; then exit 1; fi
 expect_failure 'successful lifecycle phases' env SMOKE_MODE=teardown-fail bash "$tools/qit-prepare.sh" test
 expect_failure 'successful lifecycle phases' env SMOKE_MODE=missing-lifecycle bash "$tools/qit-prepare.sh" test
 

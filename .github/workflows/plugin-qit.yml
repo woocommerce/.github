@@ -232,11 +232,15 @@ jobs:
           path: ${{ steps.qit.outputs.results-file }}
 
       - name: Summarize QIT results
-        if: ${{ !cancelled() && steps.qit.outputs.results-file != '' }}
+        if: ${{ !cancelled() && (steps.qit.outcome == 'success' || steps.qit.outcome == 'failure') }}
         env:
           QIT_RESULTS_FILE: ${{ steps.qit.outputs.results-file }}
           QIT_ARTIFACT_URL: ${{ steps.upload-results.outputs.artifact-url }}
         run: |
+          if [[ ! -s "$QIT_RESULTS_FILE" ]] || ! jq -e '.test_runs | type == "array" and length > 0' "$QIT_RESULTS_FILE" > /dev/null; then
+            echo "No QIT report. Registration or results are unconfirmed. Check QIT for existing runs before resubmitting." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           {
             echo '| QIT check | Result | ID | WordPress | WooCommerce | PHP | Details |'
             echo '| --- | --- | --- | --- | --- | --- | --- |'
@@ -256,8 +260,12 @@ jobs:
                     ([.method, .route] | map(. // empty) | join(" ")) + " › " +
                     ($finding.error_message // ("HTTP " + ($finding.response_status | tostring))))
                 ] | map(select(. != "") | cell) | if length > 0 then join("<br>") else "-" end;
+              def outcome:
+                if .status == "failed" and (.test_run_id | not) then "registration unconfirmed"
+                elif (.test_summary // "" | contains("has no result from QIT test run")) then "result unavailable"
+                else .status end;
               .test_runs[] | . as $run |
-              [.test_type, .status, .test_run_id, .wordpress_version, .woocommerce_version, .php_version] |
+              [.test_type, outcome, .test_run_id, .wordpress_version, .woocommerce_version, .php_version] |
               map(cell) + [($run | details)] |
               "| " + join(" | ") + " |"' "$QIT_RESULTS_FILE"
             if [[ -n "$QIT_ARTIFACT_URL" ]]; then
@@ -787,6 +795,9 @@ jobs:
                           result = 'skipped (not applicable)'
                       else:
                           result = 'failed (exit ' + code + ')'
+                          name = 'php-compatibility' if check == 'phpcompatibility' else check
+                          if not os.path.isfile(os.path.join(results_dir, name + '.record.json')):
+                              result += ' — no QIT record. Verify registration before resubmitting.'
                           failed = True
                       summary.write('| ' + check + ' | ' + result + ' |\n')
                   records = sorted(glob.glob(os.path.join(results_dir, '*.record.json')))

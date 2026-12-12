@@ -17,12 +17,14 @@ export GITHUB_STEP_SUMMARY="$fixture/summary" QIT_RESULTS_FILE="$fixture/results
 cat > "$QIT_RESULTS_FILE" <<'JSON'
 {"test_runs":[
   {"test_type":"activation","status":"failed","test_summary":"activation-1 registered no test run on QIT. The job log has the error."},
+  {"test_type":"validation","status":"failed","test_run_id":10,"test_summary":"validation-1 has no result from QIT test run 10. The job log has the error."},
   {"test_type":"security","status":"warning","test_run_id":11},
   {"test_type":"woo-api","status":"failed","test_run_id":12,"wordpress_version":"7.2","woocommerce_version":"11.4","php_version":"8.4","ctrf_json":{"results":{"tests":[{"status":"failed","name":"API assertion"}]}}}
 ]}
 JSON
 bash -e summary.sh
 grep -qF 'registration unconfirmed' summary
+grep -qF 'result unavailable | 10' summary
 grep -qF 'warning | 11' summary
 grep -qF 'failed | 12 | 7.2 | 11.4 | 8.4 | API assertion' summary
 : > "$QIT_RESULTS_FILE"
@@ -38,13 +40,16 @@ if [[ $HTTP == once && $(wc -l < calls) -gt 1 ]]; then exit 0; fi
 echo "The file could not be downloaded (HTTP/2 ${HTTP/once/504} )" >&2
 exit 100
 MOCK
-printf '#!/usr/bin/env bash\necho "$1" >> sleeps\n' > sleep
+cat > ./sleep <<'MOCK'
+#!/usr/bin/env bash
+echo "$1" >> sleeps
+MOCK
 chmod +x composer sleep
 export PATH="$fixture:$PATH" RUNNER_TEMP="$fixture"
 touch composer.lock
 download="$root/actions/download-composer-dependencies/download.sh"
 HTTP=once bash "$download"
-[[ $(wc -l < calls) == 2 && $(cat sleeps) == 2 ]]
+[[ $(wc -l < calls) -eq 2 && $(cat sleeps) == 2 ]]
 for http in 504 403; do
     : > calls
     : > sleeps
@@ -52,8 +57,8 @@ for http in 504 403; do
     HTTP=$http bash "$download" || status=$?
     [[ $status == 100 ]]
     if [[ $http == 504 ]]; then
-        [[ $(wc -l < calls) == 3 && $(cat sleeps) == $'2\n4' ]]
+        [[ $(wc -l < calls) -eq 3 && $(cat sleeps) == $'2\n4' ]]
     else
-        [[ $(wc -l < calls) == 1 && ! -s sleeps ]]
+        [[ $(wc -l < calls) -eq 1 && ! -s sleeps ]]
     fi
 done

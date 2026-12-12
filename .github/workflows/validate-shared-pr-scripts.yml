@@ -8,7 +8,7 @@ on:
       - .github/workflows/plugin-pr-ci*.yml
       - .github/workflows/plugin-build-zip.yml
       - .github/workflows/plugin-check-qit-package.yml
-      - .github/workflows/plugin-cron-ci.yml
+      - .github/workflows/plugin-cron-ci*.yml
       - .github/workflows/plugin-cron-qit.yml
       - .github/workflows/plugin-e2e.yml
       - .github/workflows/plugin-js-lint.yml
@@ -23,6 +23,8 @@ on:
       - actions/capture-qit-runtime/**
       - actions/check-changelog/**
       - actions/check-version/**
+      - actions/check-zip-php-compatibility/**
+      - actions/download-composer-dependencies/**
       - actions/notify-slack/**
       - actions/plugin-release-tools/**
       - actions/qit-runtime-versions/**
@@ -31,6 +33,7 @@ on:
       - actions/refine-pr-changes/**
       - actions/setup-qit-package-cli/**
       - tests/qit-package-release.sh
+      - tests/cron-failures.sh
       - tests/pr-validation.sh
       - tests/pr-paths.sh
       - tests/qit-runtime-versions.py
@@ -66,6 +69,8 @@ jobs:
         run: bash tests/pr-paths.sh
       - name: Test the shared validators
         run: bash tests/pr-validation.sh
+      - name: Test Cron downloads and QIT diagnostics
+        run: bash tests/cron-failures.sh
       - name: Test QIT version reporting
         run: python3 tests/qit-runtime-versions.py
       - name: Set up PHP ZIP extraction for QIT package tests

@@ -35,6 +35,7 @@ for ( const broker of [ false, true ] ) {
 
 	test( `Preserve the core RC dispatch (broker=${ broker })`, () => {
 		const result = select( { 'extension-tests': 'All', 'wc-version': 'rc', 'qit-tests': prerelease } );
+		assert.equal( result.skippedForRC, true );
 		assert.deepEqual( result.jobs.sort(), [ 'build_project', 'plugin-check', 'qit-tests' ] );
 		assert.deepEqual( Object.keys( result.qit ).sort(), [ 'activation', 'woo-api', 'woo-e2e' ] );
 	} );

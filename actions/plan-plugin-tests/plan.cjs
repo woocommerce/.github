@@ -26,7 +26,7 @@ function plan( config, request, broker ) {
 	if ( ! rc && enabled.e2e && ( suite === 'All' || suite === 'E2E Tests' ) ) jobs.push( 'e2e-tests' );
 	if ( enabled.pluginCheck && ( suite === 'All' || suite === 'Plugin Check' ) ) jobs.push( 'plugin-check' );
 	if ( ! jobs.length && suite !== 'All' && suite !== 'None' ) {
-		throw new Error( 'Unsupported extension test selection for this plugin or version. Use QIT for RC tests.' );
+		throw new Error( rc ? 'Unsupported extension tests for RC versions. Select QIT instead.' : 'Unsupported extension tests for this plugin.' );
 	}
 
 	const choice = request[ 'qit-tests' ];
@@ -52,7 +52,7 @@ function plan( config, request, broker ) {
 
 	// Any nonempty PHP input drops defaultOnly legs in the matrix reader, even if ignored.
 	const php = config.phpunit.phpInput === 'replace' ? request[ 'php-version' ] : '';
-	return { jobs, qit, php };
+	return { jobs, qit, php, skippedForRC: rc && suite === 'All' };
 }
 
 module.exports = plan;
@@ -65,6 +65,7 @@ if ( require.main === module ) {
 		`Requested WP ${ version( 'wp-version' ) }, WC ${ version( 'wc-version' ) }, PHP ${ version( 'php-version' ) }`,
 		`Required jobs: ${ result.jobs.join( ', ' ) }`,
 	];
+	if ( result.skippedForRC ) lines.push( 'Unit, integration and E2E suites are skipped for RC versions. Select QIT to test the RC.' );
 	if ( result.jobs.some( ( job ) => [ 'php-tests', 'integration-tests' ].includes( job ) ) ) {
 		lines.push( 'PHPUnit uses ' + ( result.php ? 'the selected PHP on floating legs' : 'the plugin’s PHP matrix' ) + '. See each suite for resolved versions.' );
 	}

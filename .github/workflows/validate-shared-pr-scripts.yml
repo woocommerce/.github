@@ -69,10 +69,10 @@ jobs:
         run: bash tests/pr-paths.sh
       - name: Test the shared validators
         run: bash tests/pr-validation.sh
-      - name: Test Cron downloads and QIT diagnostics
-        run: bash tests/cron-failures.sh
       - name: Test QIT version reporting
         run: python3 tests/qit-runtime-versions.py
+      - name: Test Cron downloads and QIT diagnostics
+        run: bash tests/cron-failures.sh
       - name: Set up PHP ZIP extraction for QIT package tests
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:

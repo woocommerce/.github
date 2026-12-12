@@ -238,7 +238,7 @@ jobs:
           QIT_ARTIFACT_URL: ${{ steps.upload-results.outputs.artifact-url }}
         run: |
           if [[ ! -s "$QIT_RESULTS_FILE" ]] || ! jq -e '.test_runs | type == "array" and length > 0' "$QIT_RESULTS_FILE" > /dev/null; then
-            echo "No QIT report. Registration or results are unconfirmed. Check QIT for existing runs before resubmitting." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "No QIT report. Check the step log for setup errors, then check QIT for existing runs before resubmitting." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           {

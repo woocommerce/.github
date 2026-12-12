@@ -43,9 +43,22 @@ build_archive() {
     if [[ $1 == check ]]; then
         # Discover tests and exercise the real reporters without starting a store or authenticating to QIT.
         unzip -q "$archive" -d "$scratch/check"
+        local script scripts root=$PWD
+        if [[ -f tests/qit/package.cjs ]]; then
+            node - "$scratch/check" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const { files = [], toolingFiles = [] } = require('./tests/qit/package.cjs');
+for (const file of [...files, ...toolingFiles.map(name => 'tooling/' + name)]) {
+    if (!fs.existsSync(path.join(process.argv[2], file))) throw new Error('Missing QIT fixture: ' + file);
+}
+NODE
+        fi
         cd "$scratch/check"
-        local script scripts
-        scripts=$(jq -er '.test.phases | select(.run | length > 0) | .[][] | split(" ") | last' qit-test.json)
+        if ! scripts=$(jq -er '.test.phases | select(.run | length > 0) | .[][] | split(" ") | map(select(startswith("./"))) | first // error("Expected a phase script")' qit-test.json); then
+            echo "::error::The QIT package needs runnable phase scripts." >&2
+            exit 1
+        fi
         while IFS= read -r script; do
             if [[ "$script" != ./* || "$script" == *..* || ! -s "$script" ]]; then
                 echo "::error::Invalid or missing QIT phase script: $script" >&2
@@ -54,11 +67,18 @@ build_archive() {
             bash -n "$script"
         done <<< "$scripts"
         bash -n provision.sh
+        if [[ -f run-env.sh ]]; then bash -n run-env.sh; fi
         npm ci --ignore-scripts --no-audit --no-fund
-        QIT_SITE_URL=https://qit.invalid node node_modules/@playwright/test/cli.js test --config tests/e2e/playwright.qit.config.cjs --list
+        export QIT_SITE_URL=https://qit.invalid
+        local list=(node node_modules/@playwright/test/cli.js test --config tests/e2e/playwright.qit.config.cjs --list)
+        "${list[@]}"
         if [[ ! -s "$ctrf" || -z $(find "$blob" -type f -name '*.zip' -size +0c -print -quit) ]]; then
             echo "::error::Playwright did not write both reports at the paths declared in qit-test.json." >&2
             exit 1
+        fi
+        # Checkout uses a separately seeded store. Discover it separately without running setup.
+        if jq -e '(.config.woo.e2e.projects // []) | index("checkout")' "$root/package.json" >/dev/null; then
+            TEST_MODE=checkout "${list[@]}" --project=checkout --reporter=list
         fi
         return
     fi

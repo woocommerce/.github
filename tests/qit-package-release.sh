@@ -49,6 +49,10 @@ fs.writeFileSync( path.join( stage, 'qit-test.json' ), JSON.stringify( {
     test: { results, phases: { run: [ 'host: bash ./run.sh' ] } },
 } ) );
 fs.writeFileSync( path.join( stage, 'setup.sh' ), '#!/usr/bin/env bash\ntrue\n', { mode: 0o755 } );
+if ( process.env.WITH_RUNNER ) {
+    fs.copyFileSync( path.join( stage, 'setup.sh' ), path.join( stage, 'run.sh' ) );
+    fs.copyFileSync( path.join( stage, 'setup.sh' ), path.join( stage, 'provision.sh' ) );
+}
 process.stdout.write( stage + '\n' );
 MOCK
 
@@ -169,10 +173,29 @@ case ${!#} in
 esac
 MOCK
 
+cat > mock-bin/npm <<'MOCK'
+#!/usr/bin/env bash
+set -e
+[[ "$*" == "ci --ignore-scripts --no-audit --no-fund" ]]
+mkdir -p node_modules/@playwright/test
+cat > node_modules/@playwright/test/cli.js <<'NODE'
+const fs = require('node:fs');
+if (!process.argv.includes('--list')) process.exit(1);
+fs.mkdirSync('results/blob', { recursive: true });
+fs.writeFileSync('results/ctrf.json', '{}');
+fs.writeFileSync('results/blob/report.zip', 'blob');
+NODE
+MOCK
+
 chmod +x mock-bin/*
 # The PR check needs neither registry credentials nor live stores. This fixture omits run.sh.
 expect_failure 'Invalid or missing QIT phase script: ./run.sh' bash "$tools/qit-prepare.sh" check
 expect_failure 'needs relative paths' env OMIT_BLOB=true bash "$tools/qit-prepare.sh" check
+echo '{}' > package.json
+WITH_RUNNER=true bash "$tools/qit-prepare.sh" check
+[[ ! -s "$GITHUB_OUTPUT" ]]
+echo "module.exports = { files: ['missing.php'] };" > tests/qit/package.cjs
+expect_failure 'Missing QIT fixture: missing.php' env WITH_RUNNER=true bash "$tools/qit-prepare.sh" check
 expect_failure 'needs relative paths' env OMIT_BLOB=true bash "$tools/qit-prepare.sh" build
 bash "$tools/qit-prepare.sh" build
 PACKAGE_ARCHIVE=$(sed -n 's/^archive=//p' "$GITHUB_OUTPUT")

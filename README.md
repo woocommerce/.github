@@ -104,6 +104,12 @@ PRs restore pnpm, Composer, and Playwright caches. Eligible scheduled and trunk 
 
 QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks, which the run summary marks as **submitted** after a successful enqueue. Activation, Woo API, Woo E2E, and API fuzz still report completed results.
 
+## When Dependabot cannot update a plugin dependency
+
+For `security_update_not_possible`, compare the affected manifest and version range in the alert with the current default branch's lockfile and any open or merged updates. If the affected version is gone and the alert is fixed, record the resolving commit and skip the duplicate update.
+
+For an open alert, compare the latest resolvable version in the run log with the first fixed version. Trace the parent constraint with `pnpm why <package>` or `composer why-not --locked <package> <fixed-version>` in the affected project. Check every installed major version against its own affected range. Update the smallest blocking constraint, refresh the lockfile and test the affected build or suite before confirming the alert has closed.
+
 ## Updating the plugin callers
 
 1. Review the shared diff and record its full commit SHA. Pin reusable workflows and actions to the reviewed SHA in the plugin callers.

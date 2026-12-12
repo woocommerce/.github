@@ -66,6 +66,10 @@ The preview workflow verifies the production ZIP and renders `tests/playground/c
 
 Public repositories can pass `playground-files` to package the listed PHP fixtures alongside the ZIP. Put the browser blueprint in `tests/playground/blueprint-browser.json` with `__ARTIFACT_URL__` as the `unzip` step's `zipFile.url` and use `$PLAYGROUND_URL` in the comment. The proxy link includes the workflow name, so keep the caller named `Test the build`.
 
+To share a PR ZIP, keep `Test the build` as the caller and move the PR CI trigger types, `ci`, version check and `Required checks` jobs into that workflow. Keep the existing per-PR concurrency group and the preview's event and actor filters. A read-only `package` job calls `plugin-build-zip.yml` for ready PRs that get previews. Both `ci` (broker) and `preview` need that job and pass `pr-candidate: ${{ needs.package.result == 'success' && toJSON(needs.package.outputs) || '' }}`. Allow a skipped package with `!cancelled() && (needs.package.result == 'success' || needs.package.result == 'skipped')` alongside each job's existing conditions. This lets drafts build a preview and CI-only events build normally. A failed or cancelled package must not satisfy the required checks.
+
+Keep comment write permission on the preview caller alone. The shared ZIP must be from this workflow run and match the PR merge commit. Do not pass it to release jobs or combine it with `checkout-ref`.
+
 ## Local changelog and version checks
 
 The shared changelog and PHP `@version` scripts are also Composer binaries in `woocommerce/extension-checks`. Use the reviewed release commit SHA for the plugin's action pins and the exact version in its Composer manifest. The release assets provide a ZIP install for wp-env CLI containers and other environments without Git. For `v1.0.0`, use this configuration.

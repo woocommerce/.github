@@ -38,6 +38,10 @@ on:
         description: Verify local CI receipts for eligible same-repository pull requests.
         type: boolean
         default: false
+      pr-candidate:
+        description: JSON outputs of a successful plugin-build-zip job in this PR run. Empty builds the ZIP here.
+        type: string
+        default: ''
       slack-channel:
         description: Slack destination. Leave blank to skip notifications.
         type: string
@@ -272,6 +276,8 @@ jobs:
       needs: changes
       if: ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' }}
       uses: ./.github/workflows/plugin-build-zip.yml
+      with:
+        pr-candidate: ${{ inputs.pr-candidate }}
 
     # Like integration-tests above for config.woo.pullRequests.privatePlugins. Runs whether deps ran
     # or was skipped (no private plugins needed), but not when it failed.

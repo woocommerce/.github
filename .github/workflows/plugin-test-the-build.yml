@@ -5,6 +5,10 @@ name: Test the build
 on:
   workflow_call:
     inputs:
+      pr-candidate:
+        description: JSON outputs of a successful plugin-build-zip job in this PR run. Empty builds the ZIP here.
+        type: string
+        default: ''
       plugin-slug:
         description: The directory and main PHP file basename inside the production ZIP.
         required: true
@@ -27,7 +31,7 @@ defaults:
 jobs:
   build:
     name: Build
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && inputs.pr-candidate == ''
     permissions:
       contents: read
     uses: ./.github/workflows/plugin-build-zip.yml
@@ -37,6 +41,7 @@ jobs:
   preview:
     name: Prepare preview
     needs: build
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.build.result == 'success' || inputs.pr-candidate != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -49,6 +54,10 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
+      - name: Require the event commit for a shared ZIP
+        if: inputs.pr-candidate != '' && inputs.checkout-ref != ''
+        run: exit 1
+
       - name: Require a public repository for browser previews
         if: inputs.playground-files != '' && github.event.repository.visibility != 'public'
         run: |
@@ -68,11 +77,11 @@ jobs:
         id: candidate
         uses: $/actions/verify-candidate-zip
         with:
-          artifact-id: ${{ needs.build.outputs.artifact-id }}
-          source-sha: ${{ needs.build.outputs.source-sha }}
+          artifact-id: ${{ fromJSON(inputs.pr-candidate || toJSON(needs.build.outputs)).artifact-id }}
+          source-sha: ${{ fromJSON(inputs.pr-candidate || toJSON(needs.build.outputs)).source-sha }}
           expected-source-sha: ${{ github.sha }}
-          sha256: ${{ needs.build.outputs.sha256 }}
-          zip-name: ${{ needs.build.outputs.slug }}.zip
+          sha256: ${{ fromJSON(inputs.pr-candidate || toJSON(needs.build.outputs)).sha256 }}
+          zip-name: ${{ fromJSON(inputs.pr-candidate || toJSON(needs.build.outputs)).slug }}.zip
           destination: ${{ inputs.playground-files == '' && 'preview-download' || '' }}
           root: ${{ inputs.plugin-slug }}
           main-file: ${{ inputs.plugin-slug }}.php
@@ -210,6 +219,12 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           COMMENT: ${{ needs.preview.outputs.comment }}
         run: |
+          # A new push or base update may have replaced this merge commit while we built.
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .merge_commit_sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "::notice::Skipping a superseded preview."
+            exit 0
+          fi
           test -n "$COMMENT"
           printf '%s' "$COMMENT" | base64 --decode > "$RUNNER_TEMP/comment.md"
           ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \

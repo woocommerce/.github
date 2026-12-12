@@ -32,8 +32,8 @@ function plan( config, request, broker ) {
 
 	const choice = request[ 'qit-tests' ];
 	const qit = {};
-	// The caller defaults to this pair even for plugins without QIT.
-	const skippedQIT = ! enabled.qit && choice === prerelease && suite === 'All';
+	// The caller defaults to this QIT choice even for plugins without QIT.
+	const skippedQIT = ! enabled.qit && choice === prerelease;
 	if ( choice !== 'None' && ! skippedQIT ) {
 		const selected = checks.get( choice );
 		if ( ! enabled.qit || ! selected || ( selected.includes( 'api-fuzz' ) && ! config.qit.apiFuzz ) ) {

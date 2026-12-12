@@ -46,6 +46,7 @@ for ( const broker of [ false, true ] ) {
 		const result = select( dispatch, plugin );
 		assert.deepEqual( result.jobs, [ 'plugin-check', 'build_project' ] );
 		assert.equal( result.skippedQIT, true );
+		assert.equal( select( { ...dispatch, 'extension-tests': 'Plugin Check' }, plugin ).skippedQIT, true );
 		assert.throws( () => select( { ...dispatch, 'extension-tests': 'None' }, plugin ) );
 		assert.throws( () => select( { ...dispatch, 'qit-tests': 'Security' }, plugin ) );
 	} );

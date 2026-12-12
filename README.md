@@ -106,9 +106,9 @@ QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks
 
 ## When Dependabot cannot update a plugin dependency
 
-For `security_update_not_possible`, compare the affected manifest and version range in the alert with the current default branch's lockfile and any open or merged updates. If the affected version is gone and the alert is fixed, record the resolving commit and skip the duplicate update.
+For `security_update_not_possible`, compare the affected manifest and version range in the alert with the current default branch's lockfile and any open or merged updates. If the affected version is gone, check the exact manifest path and the latest scan before repeating the update. For a dismissed alert, review the dismissal reason separately.
 
-For an open alert, compare the latest resolvable version in the run log with the first fixed version. Trace the parent constraint with `pnpm why <package>` or `composer why-not --locked <package> <fixed-version>` in the affected project. Check every installed major version against its own affected range. Update the smallest blocking constraint, refresh the lockfile and test the affected build or suite before confirming the alert has closed.
+If the alert is open and the affected version remains, compare `latest-resolvable-version` with `lowest-non-vulnerable-version` in the run log. Trace the parent constraint with `pnpm why <package>` or `composer why-not --locked <package> <fixed-version>` in the affected project. Check every installed major version against its own affected range. Update the smallest blocking constraint, refresh the lockfile and test the affected build or suite before confirming the alert has closed.
 
 ## Updating the plugin callers
 

@@ -40,6 +40,16 @@ for ( const broker of [ false, true ] ) {
 		assert.deepEqual( Object.keys( result.qit ).sort(), [ 'activation', 'woo-api', 'woo-e2e' ] );
 	} );
 
+	test( `Allow core dispatches for plugins without QIT (broker=${ broker })`, () => {
+		const plugin = { ...config, capabilities: { pluginCheck: true, qit: false } };
+		const dispatch = { 'extension-tests': 'All', 'qit-tests': prerelease };
+		const result = select( dispatch, plugin );
+		assert.deepEqual( result.jobs, [ 'plugin-check', 'build_project' ] );
+		assert.equal( result.skippedQIT, true );
+		assert.throws( () => select( { ...dispatch, 'extension-tests': 'None' }, plugin ) );
+		assert.throws( () => select( { ...dispatch, 'qit-tests': 'Security' }, plugin ) );
+	} );
+
 	test( `Forward only effective PHPUnit overrides (broker=${ broker })`, () => {
 		const unit = { 'extension-tests': 'Unit Tests' };
 		const result = select( unit );

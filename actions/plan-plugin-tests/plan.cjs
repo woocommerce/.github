@@ -1,8 +1,9 @@
 const { appendFileSync } = require( 'node:fs' );
 
 // The first choice is also dispatched by WooCommerce core.
+const prerelease = 'WooCommerce Pre-Release Tests (includes Activation, WooCommerce E2E and API tests)';
 const checks = new Map( [
-	[ 'WooCommerce Pre-Release Tests (includes Activation, WooCommerce E2E and API tests)', [ 'activation', 'woo-api', 'woo-e2e' ] ],
+	[ prerelease, [ 'activation', 'woo-api', 'woo-e2e' ] ],
 	[ 'Code Quality Checks (includes Security, Validation, Malware, and PHP Compatibility tests)', [ 'security', 'validation', 'malware', 'phpcompatibility' ] ],
 	[ 'Activation', [ 'activation' ] ],
 	[ 'Security', [ 'security' ] ],
@@ -31,7 +32,9 @@ function plan( config, request, broker ) {
 
 	const choice = request[ 'qit-tests' ];
 	const qit = {};
-	if ( choice !== 'None' ) {
+	// The caller defaults to this pair even for plugins without QIT.
+	const skippedQIT = ! enabled.qit && choice === prerelease && suite === 'All';
+	if ( choice !== 'None' && ! skippedQIT ) {
 		const selected = checks.get( choice );
 		if ( ! enabled.qit || ! selected || ( selected.includes( 'api-fuzz' ) && ! config.qit.apiFuzz ) ) {
 			throw new Error( 'Unsupported QIT selection for this plugin.' );
@@ -52,7 +55,7 @@ function plan( config, request, broker ) {
 
 	// Any nonempty PHP input drops defaultOnly legs in the matrix reader, even if ignored.
 	const php = config.phpunit.phpInput === 'replace' ? request[ 'php-version' ] : '';
-	return { jobs, qit, php, skippedForRC: rc && suite === 'All' };
+	return { jobs, qit, php, skippedQIT, skippedForRC: rc && suite === 'All' };
 }
 
 module.exports = plan;
@@ -65,7 +68,8 @@ if ( require.main === module ) {
 		`Requested WP ${ version( 'wp-version' ) }, WC ${ version( 'wc-version' ) }, PHP ${ version( 'php-version' ) }`,
 		`Required jobs: ${ result.jobs.join( ', ' ) }`,
 	];
-	if ( result.skippedForRC ) lines.push( 'Unit, integration and E2E suites are skipped for RC versions. Select QIT to test the RC.' );
+	if ( result.skippedForRC ) lines.push( 'Unit, integration and E2E suites are skipped for RC versions.' );
+	if ( result.skippedQIT ) lines.push( 'Pre-release QIT tests are disabled for this plugin.' );
 	if ( result.jobs.some( ( job ) => [ 'php-tests', 'integration-tests' ].includes( job ) ) ) {
 		lines.push( 'PHPUnit uses ' + ( result.php ? 'the selected PHP on floating legs' : 'the plugin’s PHP matrix' ) + '. See each suite for resolved versions.' );
 	}

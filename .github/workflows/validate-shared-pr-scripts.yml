@@ -12,6 +12,7 @@ on:
       - actions/check-version/**
       - actions/local-ci-receipts/**
       - actions/notify-slack/**
+      - actions/plan-plugin-tests/**
       - actions/plugin-release-tools/**
       - actions/qit-runtime-versions/**
       - actions/read-plugin-config/**
@@ -22,6 +23,7 @@ on:
       - tests/pr-validation.sh
       - tests/qit-runtime-versions.py
       - tests/release-tools.sh
+      - tests/test-runner.cjs
 
 permissions:
   contents: read
@@ -60,6 +62,8 @@ jobs:
         env:
           RECEIPTS: ${{ steps.receipts.outputs.receipts }}
         run: test "$RECEIPTS" = '{}'
+      - name: Test manual dispatch plans
+        run: node --test tests/test-runner.cjs
       - name: Test QIT version reporting
         run: python3 tests/qit-runtime-versions.py
       - name: Set up PHP ZIP extraction for QIT package tests

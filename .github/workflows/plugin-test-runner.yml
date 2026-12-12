@@ -45,7 +45,7 @@ on:
       extension-tests:
         type: string
         required: true
-      # One of the caller's QIT choices; each test runs when the choice names it.
+      # One of the caller's QIT choices, resolved by plan-plugin-tests.
       qit-tests:
         type: string
         required: true
@@ -80,27 +80,34 @@ jobs:
         timeout-minutes: 5
         outputs:
           json: ${{ steps.config.outputs.json }}
+          plan: ${{ steps.select.outputs.plan }}
         steps:
           - name: Read config.woo
             id: config
             uses: $/actions/read-plugin-config
+          - name: Validate the requested tests
+            id: select
+            uses: $/actions/plan-plugin-tests
+            with:
+              config: ${{ steps.config.outputs.json }}
+              request: ${{ toJSON(inputs) }}
 
     # WordPress and WooCommerce: `latest` and `stable` run the default version, `rc` skips this job (QIT covers it), and an exact version (e.g. 10.3.0-rc.1) or WooCommerce `nightly` is installed as given. PHP: config.woo.phpunit.phpInput decides whether it replaces the suite's own versions.
     php-tests:
-        if: ${{ fromJSON(needs.config.outputs.json).capabilities.phpunit && inputs.wp-version != 'rc' && inputs.wc-version != 'rc' && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'Unit')) }}
+        if: ${{ contains(fromJSON(needs.config.outputs.plan).jobs, 'php-tests') }}
         name: PHP
         needs: config
         uses: ./.github/workflows/plugin-phpunit.yml
         with:
           wp-version: ${{ inputs.wp-version != 'latest' && inputs.wp-version != 'stable' && inputs.wp-version || '' }}
           wc-version: ${{ inputs.wc-version != 'latest' && inputs.wc-version != 'stable' && inputs.wc-version || '' }}
-          php-version: ${{ inputs.php-version }}
+          php-version: ${{ fromJSON(needs.config.outputs.plan).php }}
           trusted-plugins: true
         secrets:
           ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     integration-tests:
-        if: ${{ fromJSON(needs.config.outputs.json).capabilities.integration && inputs.wp-version != 'rc' && inputs.wc-version != 'rc' && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'Unit')) }}
+        if: ${{ contains(fromJSON(needs.config.outputs.plan).jobs, 'integration-tests') }}
         name: PHP integration
         needs: config
         uses: ./.github/workflows/plugin-phpunit.yml
@@ -108,21 +115,21 @@ jobs:
           suite: integration
           wp-version: ${{ inputs.wp-version != 'latest' && inputs.wp-version != 'stable' && inputs.wp-version || '' }}
           wc-version: ${{ inputs.wc-version != 'latest' && inputs.wc-version != 'stable' && inputs.wc-version || '' }}
-          php-version: ${{ inputs.php-version }}
+          php-version: ${{ fromJSON(needs.config.outputs.plan).php }}
           trusted-plugins: true
         secrets:
           ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     build_project:
-        if: ${{ (inputs.qit-tests != 'None' && fromJSON(needs.config.outputs.json).capabilities.qit) || (fromJSON(needs.config.outputs.json).capabilities.e2e && inputs.wp-version != 'rc' && inputs.wc-version != 'rc' && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'E2E'))) || (fromJSON(needs.config.outputs.json).capabilities.pluginCheck && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'Plugin Check'))) }}
+        if: ${{ contains(fromJSON(needs.config.outputs.plan).jobs, 'build_project') }}
         name: Package
         needs: config
         uses: ./.github/workflows/plugin-build-zip.yml
         with:
-          qit-derivative: ${{ contains(inputs.qit-tests, 'Security') || contains(inputs.qit-tests, 'Compatibility') }}
+          qit-derivative: ${{ fromJSON(needs.config.outputs.plan).qit.security == 'true' || fromJSON(needs.config.outputs.plan).qit.phpcompatibility == 'true' }}
 
     plugin-check:
-        if: ${{ fromJSON(needs.config.outputs.json).capabilities.pluginCheck && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'Plugin Check')) }}
+        if: ${{ contains(fromJSON(needs.config.outputs.plan).jobs, 'plugin-check') }}
         name: Plugin Check
         needs: [config, build_project]
         permissions:
@@ -136,7 +143,7 @@ jobs:
           sha256: ${{ needs.build_project.outputs.sha256 }}
 
     qit-tests:
-        if: ${{ inputs.qit-tests != 'None' && fromJSON(needs.config.outputs.json).capabilities.qit }}
+        if: ${{ contains(fromJSON(needs.config.outputs.plan).jobs, 'qit-tests') }}
         name: QIT
         needs: [config, build_project]
         uses: ./.github/workflows/plugin-qit.yml
@@ -150,16 +157,16 @@ jobs:
           wp-version: ${{ inputs.wp-version == 'latest' && 'stable' || inputs.wp-version }}
           wc-version: ${{ inputs.wc-version == 'latest' && 'stable' || inputs.wc-version }}
           php-version: ${{ inputs.php-version }}
-          test-activation: ${{ contains(inputs.qit-tests, 'Activation') && 'true' || 'false' }}
-          test-security: ${{ contains(inputs.qit-tests, 'Security') && 'true' || 'false' }}
-          test-phpcompatibility: ${{ contains(inputs.qit-tests, 'Compatibility') && 'true' || 'false' }}
-          test-phpstan: ${{ contains(inputs.qit-tests, 'PHPStan') && 'true' || 'false' }}
-          test-woo-api: ${{ contains(inputs.qit-tests, 'API') && 'true' || 'false' }}
-          test-woo-e2e: ${{ contains(inputs.qit-tests, 'WooCommerce E2E') && 'true' || 'false' }}
-          test-malware: ${{ contains(inputs.qit-tests, 'Malware') && 'true' || 'false' }}
-          test-validation: ${{ contains(inputs.qit-tests, 'Validation') && 'true' || 'false' }}
-          test-plugin-check: ${{ contains(inputs.qit-tests, 'dotOrg') && 'true' || 'false' }}
-          test-api-fuzz: ${{ contains(inputs.qit-tests, 'fuzzing') && fromJSON(needs.config.outputs.json).qit.apiFuzz && 'true' || 'false' }}
+          test-activation: ${{ fromJSON(needs.config.outputs.plan).qit.activation || 'false' }}
+          test-security: ${{ fromJSON(needs.config.outputs.plan).qit.security || 'false' }}
+          test-phpcompatibility: ${{ fromJSON(needs.config.outputs.plan).qit.phpcompatibility || 'false' }}
+          test-phpstan: ${{ fromJSON(needs.config.outputs.plan).qit.phpstan || 'false' }}
+          test-woo-api: ${{ fromJSON(needs.config.outputs.plan).qit.woo-api || 'false' }}
+          test-woo-e2e: ${{ fromJSON(needs.config.outputs.plan).qit.woo-e2e || 'false' }}
+          test-malware: ${{ fromJSON(needs.config.outputs.plan).qit.malware || 'false' }}
+          test-validation: ${{ fromJSON(needs.config.outputs.plan).qit.validation || 'false' }}
+          test-plugin-check: ${{ fromJSON(needs.config.outputs.plan).qit.plugin-check || 'false' }}
+          test-api-fuzz: ${{ fromJSON(needs.config.outputs.plan).qit.api-fuzz || 'false' }}
           options: ${{ inputs.options }}
           wait: ${{ inputs.qit-wait }}
         secrets:
@@ -168,7 +175,7 @@ jobs:
 
     # WordPress and WooCommerce: `latest` and `stable` run the default version, `rc` skips this job (QIT covers it), and an exact version (e.g. 10.3.0-rc.1) or WooCommerce `nightly` is installed as given. PHP: empty keeps the default version, anything else replaces it.
     e2e-tests:
-        if: ${{ fromJSON(needs.config.outputs.json).capabilities.e2e && inputs.wp-version != 'rc' && inputs.wc-version != 'rc' && (contains(inputs.extension-tests, 'All') || contains(inputs.extension-tests, 'E2E')) }}
+        if: ${{ contains(fromJSON(needs.config.outputs.plan).jobs, 'e2e-tests') }}
         name: E2E tests
         needs: [config, build_project]
         permissions:
@@ -186,29 +193,29 @@ jobs:
         secrets:
           ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
-    handle-success:
-        if: |
-          always() &&
-          needs.config.result == 'success' &&
-          (needs.build_project.result == 'success' || needs.build_project.result == 'skipped') &&
-          (needs.plugin-check.result == 'success' || needs.plugin-check.result == 'skipped') &&
-          (needs.qit-tests.result == 'success' || needs.qit-tests.result == 'skipped') &&
-          (needs.e2e-tests.result == 'success' || needs.e2e-tests.result == 'skipped') &&
-          (needs.php-tests.result == 'success' || needs.php-tests.result == 'skipped') &&
-          (needs.integration-tests.result == 'success' || needs.integration-tests.result == 'skipped')
+    results:
+        if: ${{ !cancelled() && !failure() }}
         needs: [config, build_project, plugin-check, qit-tests, e2e-tests, php-tests, integration-tests]
-        name: Handle success
+        name: Check selected jobs
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions: {}
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         steps:
+          - name: Require each planned result
+            env:
+              PLAN: ${{ needs.config.outputs.plan }}
+              RESULTS: ${{ toJSON(needs) }}
+            run: |
+              jq -en 'env.PLAN | fromjson | .jobs as $jobs | env.RESULTS | fromjson |
+                ($jobs | length > 0) and all($jobs[] as $job | .[$job].result; . == "success")' ||
+                { echo "::error::A selected Test Runner job did not pass."; exit 1; }
           - uses: $/actions/notify-slack
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: success
-                message: "Test Runner Workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}> passed."
+                message: "Test Runner Workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}> ${{ needs.qit-tests.outputs.submitted == 'true' && 'submitted QIT tests for asynchronous processing' || 'passed' }}."
 
     handle-cancelled:
         if: cancelled()
@@ -228,7 +235,7 @@ jobs:
 
     handle-error:
         if: failure()
-        needs: [plugin-check, qit-tests, e2e-tests, php-tests, integration-tests]
+        needs: results
         name: Handle failure
         runs-on: ubuntu-latest
         timeout-minutes: 5

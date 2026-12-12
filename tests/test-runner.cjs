@@ -1,4 +1,6 @@
 const assert = require( 'node:assert/strict' );
+const { spawnSync } = require( 'node:child_process' );
+const { readFileSync } = require( 'node:fs' );
 const test = require( 'node:test' );
 const plan = require( '../actions/plan-plugin-tests/plan.cjs' );
 
@@ -43,5 +45,26 @@ for ( const broker of [ false, true ] ) {
 		assert.deepEqual( result.jobs.sort(), broker ? [ 'deps', 'integration-tests', 'php-tests' ] : [ 'integration-tests', 'php-tests' ] );
 		assert.equal( result.php, '' );
 		assert.equal( select( unit, { ...config, phpunit: { phpInput: 'replace' } } ).php, '8.4' );
+	} );
+
+	test( `Select each planned job and reject missing results (broker=${ broker })`, () => {
+		const file = `plugin-test-runner${ broker ? '-private-deps' : '' }.yml`;
+		const workflow = readFileSync( `${ __dirname }/../.github/workflows/${ file }`, 'utf8' );
+		const result = select( { 'extension-tests': 'All', 'qit-tests': prerelease } );
+		const jobs = {};
+		for ( const job of result.jobs ) {
+			const block = workflow.split( `\n    ${ job }:\n` )[ 1 ].split( '\n\n' )[ 0 ];
+			assert.ok( block.includes( `.jobs, '${ job }'` ), `Expected ${ job } to follow the plan` );
+			jobs[ job ] = { result: 'success' };
+		}
+		const gate = workflow.match( /jq -en '([^']+)'/ )[ 1 ];
+		const run = () => spawnSync( 'jq', [ '-en', gate ], {
+			env: { ...process.env, PLAN: JSON.stringify( result ), RESULTS: JSON.stringify( jobs ) },
+		} ).status;
+		assert.equal( run(), 0 );
+		jobs[ 'php-tests' ].result = 'skipped';
+		assert.equal( run(), 1 );
+		delete jobs[ 'php-tests' ];
+		assert.equal( run(), 1 );
 	} );
 }

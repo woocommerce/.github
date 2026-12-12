@@ -1,0 +1,47 @@
+const assert = require( 'node:assert/strict' );
+const test = require( 'node:test' );
+const plan = require( '../actions/plan-plugin-tests/plan.cjs' );
+
+const config = {
+	capabilities: { phpunit: true, integration: true, e2e: true, pluginCheck: true, qit: true },
+	phpunit: { phpInput: 'ignore' },
+	qit: { apiFuzz: false },
+	e2e: { privatePlugins: true },
+	privatePlugins: [ { source: 'release', suites: [ 'integration' ] } ],
+};
+const request = {
+	'extension-tests': 'None',
+	'qit-tests': 'None',
+	'wp-version': 'latest',
+	'wc-version': 'latest',
+	'php-version': '8.4',
+};
+const prerelease = 'WooCommerce Pre-Release Tests (includes Activation, WooCommerce E2E and API tests)';
+
+for ( const broker of [ false, true ] ) {
+	const select = ( overrides, plugin = config ) => plan( plugin, { ...request, ...overrides }, broker );
+	test( `Reject empty and unsupported requests before building (broker=${ broker })`, () => {
+		assert.throws( () => select( {} ), /No tests/ );
+		assert.throws( () => select( { 'qit-tests': 'REST fuzzing', 'extension-tests': 'All' } ), /Unsupported QIT/ );
+		assert.throws( () => select( { 'qit-tests': 'Unknown' } ), /Unsupported QIT/ );
+		for ( const suite of [ 'Unit Tests', 'E2E Tests' ] ) {
+			for ( const version of [ 'wp-version', 'wc-version' ] ) {
+				assert.throws( () => select( { 'extension-tests': suite, [ version ]: 'rc' } ), /Unsupported extension/ );
+			}
+		}
+	} );
+
+	test( `Preserve the core RC dispatch (broker=${ broker })`, () => {
+		const result = select( { 'extension-tests': 'All', 'wc-version': 'rc', 'qit-tests': prerelease } );
+		assert.deepEqual( result.jobs.sort(), [ 'build_project', 'plugin-check', 'qit-tests' ] );
+		assert.deepEqual( Object.keys( result.qit ).sort(), [ 'activation', 'woo-api', 'woo-e2e' ] );
+	} );
+
+	test( `Forward only effective PHPUnit overrides (broker=${ broker })`, () => {
+		const unit = { 'extension-tests': 'Unit Tests' };
+		const result = select( unit );
+		assert.deepEqual( result.jobs.sort(), broker ? [ 'deps', 'integration-tests', 'php-tests' ] : [ 'integration-tests', 'php-tests' ] );
+		assert.equal( result.php, '' );
+		assert.equal( select( unit, { ...config, phpunit: { phpInput: 'replace' } } ).php, '8.4' );
+	} );
+}

@@ -92,7 +92,7 @@ jobs:
               config: ${{ steps.config.outputs.json }}
               request: ${{ toJSON(inputs) }}
 
-    # WordPress and WooCommerce: `latest` and `stable` run the default version, `rc` skips this job (QIT covers it), and an exact version (e.g. 10.3.0-rc.1) or WooCommerce `nightly` is installed as given. PHP: config.woo.phpunit.phpInput decides whether it replaces the suite's own versions.
+    # WordPress and WooCommerce: `latest` and `stable` run the default version, `rc` skips this job for All and rejects an explicit Unit or E2E request, and an exact version (e.g. 10.3.0-rc.1) or WooCommerce `nightly` is installed as given. PHP: config.woo.phpunit.phpInput decides whether it replaces the suite's own versions.
     php-tests:
         if: ${{ contains(fromJSON(needs.config.outputs.plan).jobs, 'php-tests') }}
         name: PHP
@@ -173,7 +173,7 @@ jobs:
           ORG_PARTNER_USER: ${{ secrets.ORG_PARTNER_USER }}
           ORG_PARTNER_SECRET: ${{ secrets.ORG_PARTNER_SECRET }}
 
-    # WordPress and WooCommerce: `latest` and `stable` run the default version, `rc` skips this job (QIT covers it), and an exact version (e.g. 10.3.0-rc.1) or WooCommerce `nightly` is installed as given. PHP: empty keeps the default version, anything else replaces it.
+    # WordPress and WooCommerce: `latest` and `stable` run the default version, `rc` skips this job for All and rejects an explicit Unit or E2E request, and an exact version (e.g. 10.3.0-rc.1) or WooCommerce `nightly` is installed as given. PHP: empty keeps the default version, anything else replaces it.
     e2e-tests:
         if: ${{ contains(fromJSON(needs.config.outputs.plan).jobs, 'e2e-tests') }}
         name: E2E tests

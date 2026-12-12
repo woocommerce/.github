@@ -61,7 +61,14 @@ function plan( config, request, broker ) {
 module.exports = plan;
 if ( require.main === module ) {
 	const input = JSON.parse( process.env.REQUEST );
-	const result = plan( JSON.parse( process.env.CONFIG ), input, process.env.BROKER === 'true' );
+	const config = JSON.parse( process.env.CONFIG );
+	let result;
+	try {
+		result = plan( config, input, process.env.BROKER === 'true' );
+	} catch ( error ) {
+		console.error( `::error::${ error.message }` );
+		process.exit( 1 );
+	}
 	appendFileSync( process.env.GITHUB_OUTPUT, `plan=${ JSON.stringify( result ) }\n` );
 	const version = ( key ) => input[ key ].replace( /[^a-zA-Z0-9.+-]/g, '' ) || 'default';
 	const lines = [

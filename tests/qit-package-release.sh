@@ -46,7 +46,7 @@ fs.writeFileSync( path.join( stage, 'qit-test.json' ), JSON.stringify( {
     package: 'woocommerce-example/e2e',
     package_type: 'test',
     test_type: 'e2e',
-    test: { results },
+    test: { results, phases: { run: [ 'host: bash ./run.sh' ] } },
 } ) );
 fs.writeFileSync( path.join( stage, 'setup.sh' ), '#!/usr/bin/env bash\ntrue\n', { mode: 0o755 } );
 process.stdout.write( stage + '\n' );
@@ -170,6 +170,9 @@ esac
 MOCK
 
 chmod +x mock-bin/*
+# The PR check needs neither registry credentials nor live stores. This fixture omits run.sh.
+expect_failure 'Invalid or missing QIT phase script: ./run.sh' bash "$tools/qit-prepare.sh" check
+expect_failure 'needs relative paths' env OMIT_BLOB=true bash "$tools/qit-prepare.sh" check
 expect_failure 'needs relative paths' env OMIT_BLOB=true bash "$tools/qit-prepare.sh" build
 bash "$tools/qit-prepare.sh" build
 PACKAGE_ARCHIVE=$(sed -n 's/^archive=//p' "$GITHUB_OUTPUT")

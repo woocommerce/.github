@@ -14,6 +14,10 @@ on:
         default: acceptance-test-zip
       checkout-ref:
         type: string
+      check-qit-package:
+        description: Check the QIT archive when PR changes affect the test package.
+        type: boolean
+        default: false
       # Also upload the QIT scan copy without config.woo.qit.derivativeExclude (artifact `qit-derivative`).
       qit-derivative:
         type: boolean
@@ -53,6 +57,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.checkout-ref }}
+          # The merge commit's first parent is the PR base.
+          fetch-depth: ${{ inputs.check-qit-package && 2 || 1 }}
           persist-credentials: false
 
       - name: Read plugin metadata
@@ -174,3 +180,19 @@ jobs:
             deploy/${{ steps.identity.outputs.slug }}-qit.zip
             deploy/${{ steps.identity.outputs.slug }}-qit.json
           if-no-files-found: error
+
+      - name: Load QIT package tools
+        if: inputs.check-qit-package && fromJSON(steps.config.outputs.json).capabilities.qit
+        uses: $/actions/plugin-release-tools
+        id: qit
+
+      - name: Check QIT test package
+        if: steps.qit.outputs.directory != ''
+        env:
+          TOOLS: ${{ steps.qit.outputs.directory }}
+          PLUGIN_SLUG: ${{ fromJSON(steps.config.outputs.json).slug }}
+        run: |
+          if ! git diff --quiet HEAD^ HEAD -- tests/qit tests/e2e tests/fixtures tests/_support tests/_data tests/upgrade \
+            bin/hooks/e2e-prepare.sh bin/configure_wp_env.sh .wp-env.test.json package.json pnpm-lock.yaml; then
+            bash "$TOOLS/qit-prepare.sh" check
+          fi

@@ -12,8 +12,6 @@ report_path() {
 }
 
 build_archive() {
-    pnpm install --frozen-lockfile --ignore-scripts
-
     local scratch package archive digest ctrf blob
     scratch=$(mktemp -d "$RUNNER_TEMP/qit-package.XXXXXX")
     package=$(TMPDIR="$scratch" node tests/qit/build.cjs)
@@ -42,6 +40,28 @@ build_archive() {
 
     archive="$scratch/qit-package.zip"
     (cd "$package" && zip -q -r "$archive" .)
+    if [[ $1 == check ]]; then
+        # Discover tests and exercise the real reporters without starting a store or authenticating to QIT.
+        unzip -q "$archive" -d "$scratch/check"
+        cd "$scratch/check"
+        local script scripts
+        scripts=$(jq -er '.test.phases | select(.run | length > 0) | .[][] | split(" ") | last' qit-test.json)
+        while IFS= read -r script; do
+            if [[ "$script" != ./* || "$script" == *..* || ! -s "$script" ]]; then
+                echo "::error::Invalid or missing QIT phase script: $script" >&2
+                exit 1
+            fi
+            bash -n "$script"
+        done <<< "$scripts"
+        bash -n provision.sh
+        npm ci --ignore-scripts --no-audit --no-fund
+        QIT_SITE_URL=https://qit.invalid node node_modules/@playwright/test/cli.js test --config tests/e2e/playwright.qit.config.cjs --list
+        if [[ ! -s "$ctrf" || -z $(find "$blob" -type f -name '*.zip' -size +0c -print -quit) ]]; then
+            echo "::error::Playwright did not write both reports at the paths declared in qit-test.json." >&2
+            exit 1
+        fi
+        return
+    fi
     digest=$(sha256sum -- "$archive")
     printf 'archive=%s\nsha256=%s\n' "$archive" "${digest%% *}" >> "$GITHUB_OUTPUT"
 }
@@ -132,7 +152,12 @@ test_archive() {
 }
 
 case "${1:-}" in
-    build) build_archive ;;
+    build)
+        pnpm install --frozen-lockfile --ignore-scripts
+        build_archive build
+        ;;
+    # PR packaging has already installed the locked dependencies.
+    check) build_archive check ;;
     test) test_archive ;;
-    *) echo "Pass build or test." >&2; exit 1 ;;
+    *) echo "Pass build, check or test." >&2; exit 1 ;;
 esac

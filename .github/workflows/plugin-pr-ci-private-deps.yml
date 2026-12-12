@@ -267,6 +267,8 @@ jobs:
       needs: changes
       if: ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' }}
       uses: ./.github/workflows/plugin-build-zip.yml
+      with:
+        check-qit-package: ${{ github.event_name == 'pull_request' }}
 
     # Like integration-tests above for config.woo.pullRequests.privatePlugins. Runs whether deps ran
     # or was skipped (no private plugins needed), but not when it failed.

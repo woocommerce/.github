@@ -57,11 +57,11 @@ jobs:
         contents: read
         pull-requests: read
       outputs:
-        php: ${{ steps.categories.outputs.php == 'true' || steps.categories.outputs.workflows == 'true' }}
-        frontend: ${{ steps.categories.outputs.frontend == 'true' || steps.categories.outputs.workflows == 'true' }}
-        docs: ${{ steps.categories.outputs.docs == 'true' || steps.categories.outputs.workflows == 'true' }}
-        product: ${{ steps.product.outputs.product == 'true' || steps.categories.outputs.workflows == 'true' }}
-        workflows: ${{ steps.categories.outputs.workflows }}
+        php: ${{ steps.categories.outputs.php == 'true' || steps.route.outputs.workflows == 'true' }}
+        frontend: ${{ steps.categories.outputs.frontend == 'true' || steps.route.outputs.workflows == 'true' }}
+        docs: ${{ steps.categories.outputs.docs == 'true' || steps.route.outputs.workflows == 'true' }}
+        product: ${{ steps.route.outputs.product }}
+        workflows: ${{ steps.route.outputs.workflows }}
         private-stubs: ${{ steps.stubs.outputs.required }}
       steps:
         - name: Checkout the filters
@@ -77,6 +77,7 @@ jobs:
           id: categories
           with:
             filters: .github/paths-filter.yml
+            list-files: json
         - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
           id: product
           with:
@@ -85,10 +86,18 @@ jobs:
             # matches on its own and every '!' negation is dead code.
             predicate-quantifier: 'every'
             filters: .github/product-filter.yml
+            list-files: json
+        - uses: $/actions/refine-pr-changes
+          id: route
+          with:
+            # Keep large diffs on the original route without passing long file lists through env.
+            workflows: ${{ steps.categories.outputs.workflows_count > 100 && 'null' || steps.categories.outputs.workflows_files }}
+            product: ${{ steps.product.outputs.product_count > 100 && 'null' || steps.product.outputs.product_files }}
+            php: ${{ steps.categories.outputs.php }}
         # Public Composer stubs do not use the broker's local package.
         - name: Check for private PHPStan stubs
           id: stubs
-          if: steps.categories.outputs.php == 'true' || steps.categories.outputs.workflows == 'true'
+          if: steps.categories.outputs.php == 'true' || steps.route.outputs.workflows == 'true'
           run: |
             if [[ -f tools/php-stubs/composer.json ]]; then
               jq -r 'any(.repositories[]? | objects; .type == "path" and (.url | ltrimstr("./") | rtrimstr("/")) == "package") |
@@ -292,6 +301,9 @@ jobs:
       timeout-minutes: 5
       permissions: {}
       env:
+        CI_EVENT: ${{ github.event.action }}
+        CI_BASE: ${{ github.base_ref }}
+        CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         CI_DRAFT: ${{ github.event.pull_request.draft }}
         CI_RESULTS: ${{ toJSON(needs) }}
         CI_EXPECTED: >-
@@ -323,6 +335,13 @@ jobs:
             node <<'NODE'
             const results = JSON.parse(process.env.CI_RESULTS);
             const expected = JSON.parse(process.env.CI_EXPECTED);
+            const versions = results.config?.outputs || {};
+            console.log(JSON.stringify({
+              action: process.env.CI_EVENT, base: process.env.CI_BASE, baseSha: process.env.CI_BASE_SHA,
+              draft: process.env.CI_DRAFT === 'true',
+              wp: versions.WP_VERSION || 'default', wc: versions.WC_VERSION || 'default', php: versions.PHP_VERSION || 'default',
+              selected: Object.keys(expected).filter(job => expected[job]),
+            }));
             let failed = false;
             for (const job of new Set([...Object.keys(expected), ...Object.keys(results)])) {
               const result = results[job]?.result;

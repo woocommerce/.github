@@ -20,3 +20,5 @@ done
 check '[]' '["phpstan-baseline.neon"]' true false false
 check '[]' '["phpstan-baseline.neon"]' false false true
 check '[]' '["phpstan-baseline.neon","plugin.php"]' true false true
+check 'null' '[]' false true true
+check '[]' 'null' true false true

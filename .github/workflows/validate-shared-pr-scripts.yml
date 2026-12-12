@@ -5,7 +5,7 @@ on:
     paths:
       - composer.json
       - README.md
-      - .github/workflows/plugin-pr-ci.yml
+      - .github/workflows/plugin-pr-ci*.yml
       - .github/workflows/plugin-build-zip.yml
       - .github/workflows/plugin-cron-ci.yml
       - .github/workflows/plugin-cron-qit.yml
@@ -27,9 +27,11 @@ on:
       - actions/qit-runtime-versions/**
       - actions/read-plugin-config/**
       - actions/read-pr-versions/**
+      - actions/refine-pr-changes/**
       - actions/setup-qit-package-cli/**
       - tests/qit-package-release.sh
       - tests/pr-validation.sh
+      - tests/pr-paths.sh
       - tests/qit-runtime-versions.py
       - tests/release-tools.sh
 
@@ -59,6 +61,8 @@ jobs:
           test "$PHP_VERSION" = "${php_expected%__default__}"
           test "$WP_VERSION" = "${wp_expected%__default__}"
           test "$WC_VERSION" = "${wc_expected%__default__}"
+      - name: Test PR change routing
+        run: bash tests/pr-paths.sh
       - name: Test the shared validators
         run: bash tests/pr-validation.sh
       - name: Test QIT version reporting

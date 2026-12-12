@@ -62,6 +62,11 @@ set -euo pipefail
 
 case "$1" in
     run:e2e)
+        echo e2e >> "$RUNNER_TEMP/runs"
+        if [[ ${SMOKE_MODE:-pass} == download-fail ]]; then
+            echo 'Download failed: HTTP 504 for https://example.com/secret'
+            exit 1
+        fi
         [[ "$*" == *"--zip=$CANDIDATE_ZIP"* ]]
         if [[ ${NO_WC_RC:-false} == true && "$*" == *" --woo=rc "* ]]; then
             printf 'In VersionResolver.php line 18:\n  No WooCommerce RC version available.\n' >&2
@@ -242,6 +247,12 @@ package_dir=$(sed -n 's|^ctrf=\(/.*\)/results/ctrf\.json$|\1|p' "$fixture/fail-o
 expect_failure 'stay inside the package' env SMOKE_MODE=linked-report bash "$tools/qit-prepare.sh" test
 expect_failure 'must run browser tests' env SMOKE_MODE=setup-fail bash "$tools/qit-prepare.sh" test
 expect_failure 'must run browser tests' env SMOKE_MODE=missing-blob bash "$tools/qit-prepare.sh" test
+grep -qF 'CTRF present, blob missing' "$GITHUB_STEP_SUMMARY"
+: > "$RUNNER_TEMP/runs"
+expect_failure 'must run browser tests' env SMOKE_MODE=download-fail bash "$tools/qit-prepare.sh" test
+[[ $(cat "$RUNNER_TEMP/runs") == e2e ]]
+grep -qF 'Download failed: HTTP 504' "$GITHUB_STEP_SUMMARY"
+! grep -qF 'example.com/secret' "$GITHUB_STEP_SUMMARY"
 expect_failure 'successful lifecycle phases' env SMOKE_MODE=teardown-fail bash "$tools/qit-prepare.sh" test
 expect_failure 'successful lifecycle phases' env SMOKE_MODE=missing-lifecycle bash "$tools/qit-prepare.sh" test
 

@@ -102,6 +102,7 @@ jobs:
           fi
           matrix=$(bash "$CONFIG_READER" --phpunit-matrix)
           jq -e 'length > 0' <<< "$matrix" > /dev/null || { echo "::error::No PHPUnit legs for the $SUITE suite."; exit 1; }
+          matrix=$(jq -c '(.[] | select(.provision == "hook" and .env.WOO_PHPUNIT_COMPOSER_ONLY == "1")).provision = "composer"' <<< "$matrix")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           jq -r '.[] | "- \(.label)"' <<< "$matrix" >> "$GITHUB_STEP_SUMMARY"
 
@@ -124,8 +125,6 @@ jobs:
       WC_VERSION: ${{ matrix.wc }}
       PHP_VERSION: ${{ matrix.php }}
       LEG: ${{ toJSON(matrix) }}
-      # A database-free hook leg can opt out of provisioning without a new config schema.
-      PROVISION: ${{ matrix.provision == 'hook' && matrix.env.WOO_PHPUNIT_COMPOSER_ONLY == '1' && 'composer' || matrix.provision }}
 
     steps:
 
@@ -197,13 +196,13 @@ jobs:
       - name: Set up PHP, the Composer cache and Node.js
         uses: $/actions/setup-plugin-env
         with:
-          node: ${{ env.PROVISION == 'hook' && fromJSON(needs.config.outputs.json).capabilities.js }}
+          node: ${{ matrix.provision == 'hook' && fromJSON(needs.config.outputs.json).capabilities.js }}
           node-cache: ${{ inputs.checkout-ref == '' }}
           php-version: ${{ matrix.php }}
           php-coverage: ${{ matrix.coverage && 'pcov' || 'none' }}
           # Without pcov.directory, pcov only instruments src/, lib/ or app/ when one of them exists.
           php-ini-values: ${{ fromJSON(needs.config.outputs.json).phpunit.ini != '' && format('{0}, pcov.directory=.', fromJSON(needs.config.outputs.json).phpunit.ini) || 'pcov.directory=.' }}
-          php-tools: ${{ env.PROVISION == 'composer' && 'composer' || 'composer, wp-cli' }}
+          php-tools: ${{ matrix.provision == 'composer' && 'composer' || 'composer, wp-cli' }}
           composer-cache: ${{ inputs.checkout-ref == '' }}
 
       - name: Install Subversion
@@ -214,7 +213,7 @@ jobs:
           sudo apt-get install -y subversion
 
       - name: Start MySQL
-        if: env.PROVISION != 'composer'
+        if: matrix.provision != 'composer'
         run: |
           sudo systemctl start mysql.service
           mysql -V
@@ -232,12 +231,12 @@ jobs:
 
       # The workflow owns the frozen install so setup-node always has a pnpm store to save.
       - name: Install Node dependencies
-        if: env.PROVISION == 'hook' && fromJSON(needs.config.outputs.json).capabilities.js
+        if: matrix.provision == 'hook' && fromJSON(needs.config.outputs.json).capabilities.js
         run: pnpm install --frozen-lockfile
 
       # Suites that run elsewhere (for example in wp-env) provision their own site.
       - name: Provision the test site
-        if: env.PROVISION == 'hook'
+        if: matrix.provision == 'hook'
         run: bash ./bin/hooks/php-tests-provision.sh
 
       - name: Version information

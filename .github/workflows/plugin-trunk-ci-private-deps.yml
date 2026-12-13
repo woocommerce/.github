@@ -15,7 +15,6 @@ name: Trunk CI
 #       id-token: write
 #     uses: woocommerce/.github/.github/workflows/plugin-trunk-ci-private-deps.yml@<commit SHA>
 #     with:
-#       fork-pr-workflows-disabled: true # Confirm the repository's Actions setting first.
 #       slack-channel: '#team-ci'
 #     secrets:
 #       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
@@ -23,10 +22,6 @@ name: Trunk CI
 on:
   workflow_call:
     inputs:
-      fork-pr-workflows-disabled:
-        description: The private caller has disabled workflows from fork pull requests.
-        type: boolean
-        required: true
       slack-channel:
         description: Slack destination for CI failures. Leave blank to skip notifications.
         type: string
@@ -41,9 +36,7 @@ permissions:
 jobs:
   config:
     name: Read plugin metadata
-    if: >-
-      ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        && github.event.repository.private && inputs.fork-pr-workflows-disabled }}
+    if: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

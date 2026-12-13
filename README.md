@@ -85,7 +85,9 @@ Call the trunk workflow on every push to the plugin's default branch. Each run c
 
 Use `plugin-trunk-ci.yml` for plugins without private CI dependencies. Give the caller `contents: read` and `actions: read`.
 
-Use `plugin-trunk-ci-private-deps.yml` only in private repositories. Confirm that repository Actions settings disable workflows from fork PRs before setting `fork-pr-workflows-disabled: true`, and keep that setting disabled while the workflow is in use. The broker cache is readable from other refs until cleanup. Grant the caller `contents: read`, `id-token: write`, and `actions: write`. List the private dependencies and versions used by both PHP suites, PHPStan and E2E in `.github/a8c-apps.json`. PR CI's unit suite uses no broker downloads, so a repo set up for PR CI may need to add unit test dependencies. Include the broker workflow if the consumer sets `downloadWorkflows`.
+Use `plugin-trunk-ci-private-deps.yml` for plugins with private CI dependencies. Grant the caller `contents: read`, `id-token: write`, and `actions: write`. List the private dependencies and versions used by both PHP suites, PHPStan and E2E in `.github/a8c-apps.json`. PR CI's unit suite uses no broker downloads, so a repo set up for PR CI may need to add unit test dependencies. Include the broker workflow if the consumer sets `downloadWorkflows`.
+
+Other refs can restore the default branch's cache until cleanup. Keep fork PR workflows disabled in private repositories. In public repositories, the broker requires approval for all external contributors' fork PR workflows. Follow the [public consumer requirements](https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md#public-consumers) before granting access.
 
 The broker workflow deletes the current run's cache after its consumers finish. It also deletes caches that completed trunk run attempts left behind. Use **Re-run all jobs** when retrying a broker run.
 

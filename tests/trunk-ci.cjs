@@ -54,8 +54,8 @@ for (const [job, result, extra] of [
 		const run = runVerdict({...extra, overrides: {[job]: result ? {result} : undefined}});
 		assert.equal(run.status, 1, run.stdout + run.stderr);
 		assert.ok(run.stdout.includes(`::error::${job}: ${result ?? 'missing'}`), run.stdout + run.stderr);
-		if (job === 'config' && result === 'skipped' && extra.broker) {
-			assert.match(run.stdout, /requires a default-branch push in a private repository with fork PR workflows disabled/);
+		if (job === 'config' && result === 'skipped') {
+			assert.ok(run.stdout.includes('::error::Trunk CI requires a default-branch push.'), run.stdout);
 		}
 	});
 }

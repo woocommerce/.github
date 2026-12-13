@@ -12,10 +12,8 @@ if (results.config?.result === 'success') {
 	}
 }
 capabilities ??= {};
-const useBroker = process.env.CI_PRIVATE_DEPS === 'true';
 if (results.config?.result === 'skipped') {
-	const scope = useBroker ? ' in a private repository with fork PR workflows disabled' : '';
-	console.log(`::error::Trunk CI requires a default-branch push${scope}.`);
+	console.log('::error::Trunk CI requires a default-branch push.');
 }
 const required = {
 	config: true,
@@ -30,7 +28,7 @@ const required = {
 	'plugin-check': capabilities.pluginCheck === true,
 	'e2e-tests': capabilities.e2e === true,
 };
-if (useBroker) {
+if (process.env.CI_PRIVATE_DEPS === 'true') {
 	required.deps = true;
 	required['deps-cleanup'] = true;
 }

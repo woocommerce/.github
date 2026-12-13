@@ -230,15 +230,17 @@ git clone -q --depth=2 --filter=blob:none --sparse "file://$fixture" sparse
 expect_failure 'Invalid or missing QIT phase script: ./run.sh' bash "$tools/qit-prepare.sh" check
 expect_failure 'needs relative paths' env OMIT_BLOB=true bash "$tools/qit-prepare.sh" check
 echo '{}' > package.json
+mkdir -p tests/upgrade
+touch tests/upgrade/run.sh tests/upgrade/data.php
+git add tests/upgrade/run.sh
+echo "module.exports = { files: ['tests/upgrade'] };" > tests/qit/package.cjs
 WITH_RUNNER=true bash "$tools/qit-prepare.sh" check
 [[ ! -s "$GITHUB_OUTPUT" ]]
 expect_failure 'both reports' env WITH_RUNNER=true CTRF_PATH=./results/blob bash "$tools/qit-prepare.sh" check
 expect_failure 'both reports' env WITH_RUNNER=true BLOB_PATH=./results/blob/report.zip bash "$tools/qit-prepare.sh" check
 expect_failure 'both reports' env WITH_RUNNER=true CTRF_REPORT='{}' bash "$tools/qit-prepare.sh" check
-mkdir -p tests/upgrade
-touch tests/upgrade/run.sh tests/upgrade/data.php
-git add tests/upgrade
-echo "module.exports = { files: ['tests/upgrade'] };" > tests/qit/package.cjs
+# The package still has the directory and run.sh, but is missing this tracked file.
+git add tests/upgrade/data.php
 expect_failure 'Missing QIT fixture: tests/upgrade/data.php' env WITH_RUNNER=true bash "$tools/qit-prepare.sh" check
 echo "module.exports = { files: ['missing.php'] };" > tests/qit/package.cjs
 expect_failure 'Missing QIT fixture: missing.php' env WITH_RUNNER=true bash "$tools/qit-prepare.sh" check

@@ -7,31 +7,9 @@ on:
       - README.md
       - .github/workflows/plugin-*.yml
       - .github/workflows/validate-shared-pr-scripts.yml
-      - actions/capture-qit-runtime/**
-      - actions/check-changelog/**
-      - actions/check-trunk-results/**
-      - actions/clean-trunk-dependencies/**
-      - actions/check-version/**
-      - actions/check-zip-php-compatibility/**
-      - actions/download-composer-dependencies/**
-      - actions/local-ci-receipts/**
-      - actions/notify-slack/**
-      - actions/plan-plugin-tests/**
-      - actions/plugin-release-tools/**
-      - actions/qit-runtime-versions/**
-      - actions/read-plugin-config/**
-      - actions/read-pr-versions/**
-      - actions/refine-pr-changes/**
-      - actions/setup-qit-package-cli/**
-      - tests/local-ci-receipts.cjs
-      - tests/qit-package-release.sh
-      - tests/cron-failures.sh
-      - tests/pr-validation.sh
-      - tests/pr-paths.sh
-      - tests/qit-runtime-versions.py
-      - tests/release-tools.sh
-      - tests/test-runner.cjs
-      - tests/trunk-ci.cjs
+      - .github/actionlint.yaml
+      - actions/**
+      - tests/**
 
 permissions:
   contents: read
@@ -155,6 +133,63 @@ jobs:
           all: 'true'
       - name: Verify all-mode validation ran
         run: test -f validated-changelog
+
+  validate-actions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/actions/setup-plugin-env
+        with:
+          php-version: '8.4'
+      - name: Test PR results and broker unpacking
+        id: fixture
+        run: |
+          bash tests/plugin-actions.sh "$RUNNER_TEMP/example.zip"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/example.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: $/actions/check-pr-results
+        with:
+          ci-result: success
+          version-result: skipped
+      - uses: $/actions/check-pr-results
+        id: skipped
+        continue-on-error: true
+        with:
+          ci-result: skipped
+          version-result: success
+      - name: Require a failed verdict for skipped CI
+        run: test "${{ steps.skipped.outcome }}" = failure
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: example-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/example.zip
+          if-no-files-found: error
+          retention-days: 1
+      - uses: $/actions/verify-candidate-zip
+        id: candidate
+        with:
+          artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          source-sha: ${{ github.sha }}
+          expected-source-sha: ${{ github.sha }}
+          sha256: ${{ steps.fixture.outputs.sha256 }}
+          zip-name: example.zip
+          destination: package
+          root: example
+          main-file: example.php
+      - uses: $/actions/check-zip-php-compatibility
+        with:
+          archive: ${{ steps.candidate.outputs.zip }}
+          plugin-root: example
+          main-file: example.php
+          test-version: '7.4-8.5'
+      # actionlint 1.7.12 recognizes local actions only under ./actions/.
+      - name: Resolve same-repository actions for linting
+        run: |
+          sed -i 's|uses: \$/actions/|uses: ./actions/|g' .github/workflows/*.yml
+      - uses: $/actions/actionlint
 
   validate-config:
     runs-on: ubuntu-latest

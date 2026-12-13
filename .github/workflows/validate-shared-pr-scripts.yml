@@ -5,26 +5,14 @@ on:
     paths:
       - composer.json
       - README.md
-      - .github/workflows/plugin-pr-ci*.yml
-      - .github/workflows/plugin-build-zip.yml
-      - .github/workflows/plugin-check-qit-package.yml
-      - .github/workflows/plugin-cron-ci*.yml
-      - .github/workflows/plugin-cron-qit.yml
-      - .github/workflows/plugin-e2e.yml
-      - .github/workflows/plugin-js-lint.yml
-      - .github/workflows/plugin-phpunit.yml
-      - .github/workflows/plugin-qit.yml
-      - .github/workflows/plugin-prepare-qit-package.yml
-      - .github/workflows/plugin-publish-qit-package.yml
-      - .github/workflows/plugin-release-smoke-test.yml
-      - .github/workflows/plugin-release-start.yml
-      - .github/workflows/plugin-release.yml
+      - .github/workflows/plugin-*.yml
       - .github/workflows/validate-shared-pr-scripts.yml
       - actions/capture-qit-runtime/**
       - actions/check-changelog/**
       - actions/check-version/**
       - actions/check-zip-php-compatibility/**
       - actions/download-composer-dependencies/**
+      - actions/local-ci-receipts/**
       - actions/notify-slack/**
       - actions/plugin-release-tools/**
       - actions/qit-runtime-versions/**
@@ -32,6 +20,7 @@ on:
       - actions/read-pr-versions/**
       - actions/refine-pr-changes/**
       - actions/setup-qit-package-cli/**
+      - tests/local-ci-receipts.cjs
       - tests/qit-package-release.sh
       - tests/cron-failures.sh
       - tests/pr-validation.sh
@@ -96,6 +85,15 @@ jobs:
           test "$BASELINE" = false:false
       - name: Test the shared validators
         run: bash tests/pr-validation.sh
+      - name: Test local CI receipt verification
+        run: node --test tests/local-ci-receipts.cjs
+      - name: Look up receipts without a local CI config
+        id: receipts
+        uses: $/actions/local-ci-receipts
+      - name: Verify the unconfigured repo runs CI normally
+        env:
+          RECEIPTS: ${{ steps.receipts.outputs.receipts }}
+        run: test "$RECEIPTS" = '{}'
       - name: Test QIT version reporting
         run: python3 tests/qit-runtime-versions.py
       - name: Test Cron downloads and QIT diagnostics

@@ -48,9 +48,16 @@ build_archive() {
             node - "$scratch/check" <<'NODE'
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { files = [], toolingFiles = [] } = require('./tests/qit/package.cjs');
-for (const file of [...files, ...toolingFiles.map(name => 'tooling/' + name)]) {
-    if (!fs.existsSync(path.join(process.argv[2], file))) throw new Error('Missing QIT fixture: ' + file);
+const required = toolingFiles.map(name => 'tooling/' + name);
+for (const file of files) {
+    const tracked = execFileSync('git', ['ls-files', '-z', '--', file], { encoding: 'utf8' }).split('\0').filter(Boolean);
+    if (!tracked.length) throw new Error('Missing QIT fixture: ' + file);
+    required.push(...tracked);
+}
+for (const file of required) {
+    if (!fs.statSync(path.join(process.argv[2], file), { throwIfNoEntry: false })?.isFile()) throw new Error('Missing QIT fixture: ' + file);
 }
 NODE
         fi
@@ -72,7 +79,11 @@ NODE
         export QIT_SITE_URL=https://qit.invalid
         local list=(node node_modules/@playwright/test/cli.js test --config tests/e2e/playwright.qit.config.cjs --list)
         "${list[@]}"
-        if [[ ! -s "$ctrf" || -z $(find "$blob" -type f -name '*.zip' -size +0c -print -quit) ]]; then
+        # Discovery writes a CTRF report without executing tests, so zero counts are valid.
+        if [[ ! -f "$ctrf" || ! -s "$ctrf" || ! -d "$blob" ]] ||
+            ! jq -e '.reportFormat == "CTRF" and (.results.tests | type == "array") and
+                (.results.summary | [.tests, .passed, .failed, .skipped] | all(type == "number"))' "$ctrf" > /dev/null ||
+            [[ -z $(find "$blob" -type f -name '*.zip' -size +0c -print -quit) ]]; then
             echo "::error::Playwright did not write both reports at the paths declared in qit-test.json." >&2
             exit 1
         fi

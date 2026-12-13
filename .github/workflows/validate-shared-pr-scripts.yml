@@ -67,6 +67,33 @@ jobs:
           test "$WC_VERSION" = "${wc_expected%__default__}"
       - name: Test PR change routing
         run: bash tests/pr-paths.sh
+      - uses: $/actions/refine-pr-changes
+        id: metadata
+        with:
+          workflows: '[".github/CODEOWNERS"]'
+          product: '[".github/CODEOWNERS"]'
+          php: 'false'
+      - uses: $/actions/refine-pr-changes
+        id: mixed
+        with:
+          workflows: '[".github/CODEOWNERS"]'
+          product: '[".github/CODEOWNERS","assets/main.js"]'
+          php: 'false'
+      - uses: $/actions/refine-pr-changes
+        id: baseline
+        with:
+          workflows: '[]'
+          product: '["phpstan-baseline.neon"]'
+          php: 'true'
+      - name: Verify PR change action outputs
+        env:
+          METADATA: ${{ steps.metadata.outputs.workflows }}:${{ steps.metadata.outputs.product }}
+          MIXED: ${{ steps.mixed.outputs.workflows }}:${{ steps.mixed.outputs.product }}
+          BASELINE: ${{ steps.baseline.outputs.workflows }}:${{ steps.baseline.outputs.product }}
+        run: |
+          test "$METADATA" = false:false
+          test "$MIXED" = false:true
+          test "$BASELINE" = false:false
       - name: Test the shared validators
         run: bash tests/pr-validation.sh
       - name: Test QIT version reporting

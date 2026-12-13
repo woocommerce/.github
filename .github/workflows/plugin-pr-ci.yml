@@ -53,7 +53,7 @@ jobs:
         contents: read
         pull-requests: read
       outputs:
-        qit: ${{ steps.qit.outputs.changed }}
+        qit: ${{ steps.qit.outcome == 'success' && (steps.qit.outputs.changed == 'true' || steps.route.outputs.workflows == 'true') }}
         php: ${{ steps.categories.outputs.php == 'true' || steps.route.outputs.workflows == 'true' }}
         frontend: ${{ steps.categories.outputs.frontend == 'true' || steps.route.outputs.workflows == 'true' }}
         docs: ${{ steps.categories.outputs.docs == 'true' || steps.route.outputs.workflows == 'true' }}
@@ -93,9 +93,9 @@ jobs:
         - uses: $/actions/refine-pr-changes
           id: route
           with:
-            # Keep large diffs on the original route without passing long file lists through env.
-            workflows: ${{ steps.categories.outputs.workflows_count > 100 && 'null' || steps.categories.outputs.workflows_files }}
-            product: ${{ steps.product.outputs.product_count > 100 && 'null' || steps.product.outputs.product_files }}
+            # Five 4 KiB paths fit in a 128 KiB env string even with 6x JSON escaping.
+            workflows: ${{ steps.categories.outputs.workflows_count > 5 && 'null' || steps.categories.outputs.workflows_files }}
+            product: ${{ steps.product.outputs.product_count > 5 && 'null' || steps.product.outputs.product_files }}
             php: ${{ steps.categories.outputs.php }}
 
     # Read config.woo from the merge commit and overrides from the PR head subject.
@@ -169,7 +169,7 @@ jobs:
     qit-package:
       name: QIT package
       needs: [changes, config]
-      if: ${{ needs.changes.outputs.qit == 'true' && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.qit }}
+      if: ${{ needs.changes.outputs.qit == 'true' && fromJSON(needs.config.outputs.json).capabilities.qit }}
       uses: ./.github/workflows/plugin-check-qit-package.yml
       with:
         slug: ${{ fromJSON(needs.config.outputs.json).slug }}
@@ -269,7 +269,7 @@ jobs:
             "phpstan": ${{ needs.changes.outputs.php == 'true' }},
             "js-lint": ${{ needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.js && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true') }},
             "actionlint": ${{ needs.changes.outputs.workflows == 'true' }},
-            "qit-package": ${{ needs.changes.outputs.qit == 'true' && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.qit }},
+            "qit-package": ${{ needs.changes.outputs.qit == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.qit }},
             "plugin-check": ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.pluginCheck }},
             "php-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.phpunit }},
             "integration-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.integration && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name == github.repository }},
@@ -289,12 +289,15 @@ jobs:
             node <<'NODE'
             const results = JSON.parse(process.env.CI_RESULTS);
             const expected = JSON.parse(process.env.CI_EXPECTED);
-            const versions = results.config?.outputs || {};
+            const changes = results.changes?.result ?? null;
+            const config = results.config?.result ?? null;
+            const version = key => config === 'success' ? results.config.outputs?.[key] || 'default' : null;
             console.log(JSON.stringify({
               action: process.env.CI_EVENT, base: process.env.CI_BASE, baseSha: process.env.CI_BASE_SHA,
               draft: process.env.CI_DRAFT === 'true',
-              wp: versions.WP_VERSION || 'default', wc: versions.WC_VERSION || 'default', php: versions.PHP_VERSION || 'default',
-              selected: Object.keys(expected).filter(job => expected[job]),
+              changes, config,
+              wp: version('WP_VERSION'), wc: version('WC_VERSION'), php: version('PHP_VERSION'),
+              selected: changes === 'success' && config === 'success' ? Object.keys(expected).filter(job => expected[job]) : null,
             }));
             let failed = false;
             for (const job of new Set([...Object.keys(expected), ...Object.keys(results)])) {

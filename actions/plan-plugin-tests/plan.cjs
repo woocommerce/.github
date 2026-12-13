@@ -27,7 +27,10 @@ function plan( config, request, broker ) {
 	if ( ! rc && enabled.e2e && ( suite === 'All' || suite === 'E2E Tests' ) ) jobs.push( 'e2e-tests' );
 	if ( enabled.pluginCheck && ( suite === 'All' || suite === 'Plugin Check' ) ) jobs.push( 'plugin-check' );
 	if ( ! jobs.length && suite !== 'All' && suite !== 'None' ) {
-		throw new Error( rc ? 'Unit and E2E tests cannot run on RC versions. For Extension Tests, choose All, Plugin Check, or None with QIT enabled.' : 'Unsupported extension tests for this plugin.' );
+		if ( rc && ( suite === 'Unit Tests' || suite === 'E2E Tests' ) ) {
+			throw new Error( 'Unit and E2E tests cannot run on RC versions. For Extension Tests, choose All, Plugin Check (if supported), or None with QIT enabled.' );
+		}
+		throw new Error( 'Unsupported extension tests for this plugin.' );
 	}
 
 	const choice = request[ 'qit-tests' ];

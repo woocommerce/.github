@@ -26,6 +26,8 @@ for ( const broker of [ false, true ] ) {
 		assert.throws( () => select( {} ), /No tests/ );
 		assert.throws( () => select( { 'qit-tests': 'REST fuzzing', 'extension-tests': 'All' } ), /Unsupported QIT/ );
 		assert.throws( () => select( { 'qit-tests': 'Unknown' } ), /Unsupported QIT/ );
+		const noPluginCheck = { ...config, capabilities: { ...config.capabilities, pluginCheck: false } };
+		assert.throws( () => select( { 'extension-tests': 'Plugin Check', 'wc-version': 'rc' }, noPluginCheck ), /Unsupported extension tests for this plugin/ );
 		for ( const suite of [ 'Unit Tests', 'E2E Tests' ] ) {
 			for ( const version of [ 'wp-version', 'wc-version' ] ) {
 				for ( const qit of [ 'None', prerelease ] ) {

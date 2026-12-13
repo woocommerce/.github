@@ -114,7 +114,7 @@ See the plugin's `AGENTS.md` for release steps and local commands. [Start Releas
 
 ## Checking QIT packages on pull requests
 
-For ready PRs with QIT enabled, product changes under `tests/{qit,e2e,fixtures,_support,_data,upgrade}/` or to `tests/integration/fixtures.php`, `bin/hooks/e2e-prepare.sh`, `bin/configure_wp_env.sh`, `.wp-env.test.json`, `package.json` or `pnpm-lock.yaml` require a separate QIT package check. When adding a fixture outside these paths, update [the selector](actions/plugin-release-tools/qit-prepare.sh) and the plugin's `.github/product-filter.yml`.
+For ready PRs with QIT enabled, workflow changes and changes under `tests/{qit,e2e,fixtures,_support,_data,upgrade}/` or to `tests/integration/fixtures.php`, `bin/hooks/e2e-prepare.sh`, `bin/configure_wp_env.sh`, `.wp-env.test.json`, `package.json` or `pnpm-lock.yaml` require a separate QIT package check. When adding a fixture outside these paths, update [the QIT selector](actions/plugin-release-tools/qit-prepare.sh). The check is independent of the plugin’s product filter.
 
 ## Publishing QIT E2E packages with releases
 

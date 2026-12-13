@@ -38,7 +38,7 @@ cat > tests/qit/build.cjs <<'MOCK'
 const fs = require( 'node:fs' );
 const path = require( 'node:path' );
 const stage = fs.mkdtempSync( path.join( process.env.TMPDIR, 'fixture-' ) );
-const results = { 'ctrf-json': '././results/./ctrf.json', 'blob-dir': './results/blob' };
+const results = { 'ctrf-json': process.env.CTRF_PATH || '././results/./ctrf.json', 'blob-dir': process.env.BLOB_PATH || './results/blob' };
 if ( process.env.OMIT_BLOB === 'true' ) {
     delete results['blob-dir'];
 }
@@ -46,9 +46,15 @@ fs.writeFileSync( path.join( stage, 'qit-test.json' ), JSON.stringify( {
     package: 'woocommerce-example/e2e',
     package_type: 'test',
     test_type: 'e2e',
-    test: { results },
+    test: { results, phases: { run: [ 'host: bash ./run.sh' ] } },
 } ) );
 fs.writeFileSync( path.join( stage, 'setup.sh' ), '#!/usr/bin/env bash\ntrue\n', { mode: 0o755 } );
+if ( process.env.WITH_RUNNER ) {
+    fs.copyFileSync( path.join( stage, 'setup.sh' ), path.join( stage, 'run.sh' ) );
+    fs.copyFileSync( path.join( stage, 'setup.sh' ), path.join( stage, 'provision.sh' ) );
+    fs.mkdirSync( path.join( stage, 'tests/upgrade' ), { recursive: true } );
+    fs.copyFileSync( path.join( stage, 'run.sh' ), path.join( stage, 'tests/upgrade/run.sh' ) );
+}
 process.stdout.write( stage + '\n' );
 MOCK
 
@@ -169,7 +175,75 @@ case ${!#} in
 esac
 MOCK
 
+cat > mock-bin/npm <<'MOCK'
+#!/usr/bin/env bash
+set -e
+[[ "$*" == "ci --ignore-scripts --no-audit --no-fund" ]]
+mkdir -p node_modules/@playwright/test
+cat > node_modules/@playwright/test/cli.js <<'NODE'
+const fs = require('node:fs');
+if (!process.argv.includes('--list')) process.exit(1);
+fs.mkdirSync('results/blob', { recursive: true });
+fs.writeFileSync('results/ctrf.json', process.env.CTRF_REPORT || JSON.stringify({
+    reportFormat: 'CTRF', results: { summary: { tests: 0, passed: 0, failed: 0, skipped: 0 }, tests: [] },
+}));
+fs.writeFileSync('results/blob/report.zip', 'blob');
+NODE
+MOCK
+
 chmod +x mock-bin/*
+
+# Only changes to package inputs should start the PR check.
+git init --quiet
+git -c user.name=Test -c user.email=test@example.test commit -qm Base --allow-empty
+git add tests/qit/build.cjs
+git -c user.name=Test -c user.email=test@example.test commit -qm Builder
+GITHUB_OUTPUT=selection bash "$tools/qit-prepare.sh" changed
+grep -qx 'changed=true' selection
+git add candidate.zip
+git -c user.name=Test -c user.email=test@example.test commit -qm Unrelated
+GITHUB_OUTPUT=unrelated bash "$tools/qit-prepare.sh" changed
+[[ ! -s unrelated ]]
+
+# The QIT selector must cover this fixture even when the product filter excludes integration tests.
+mkdir -p tests/integration
+touch tests/integration/fixtures.php
+git add tests/integration/fixtures.php
+git -c user.name=Test -c user.email=test@example.test commit -qm Fixture
+GITHUB_OUTPUT=fixture-only bash "$tools/qit-prepare.sh" changed
+grep -qx 'changed=true' fixture-only
+
+# The PR filter checkout cannot fetch missing blobs after checkout drops its credentials.
+printf '\n' >> tests/qit/build.cjs
+git -c user.name=Test -c user.email=test@example.test commit -qm Edit -- tests/qit/build.cjs
+git config uploadpack.allowFilter true
+git clone -q --depth=2 --filter=blob:none --sparse "file://$fixture" sparse
+(
+    cd sparse
+    git sparse-checkout set .github
+    git rev-list --objects --missing=print HEAD | grep -Fxq "?$(git rev-parse HEAD^:tests/qit/build.cjs)"
+    GIT_NO_LAZY_FETCH=1 GITHUB_OUTPUT=selection bash "$tools/qit-prepare.sh" changed
+    grep -qx 'changed=true' selection
+)
+
+# The PR check needs neither registry credentials nor live stores. This fixture omits run.sh.
+expect_failure 'Invalid or missing QIT phase script: ./run.sh' bash "$tools/qit-prepare.sh" check
+expect_failure 'needs relative paths' env OMIT_BLOB=true bash "$tools/qit-prepare.sh" check
+echo '{}' > package.json
+mkdir -p tests/upgrade
+touch tests/upgrade/run.sh tests/upgrade/data.php
+git add tests/upgrade/run.sh
+echo "module.exports = { files: ['tests/upgrade'] };" > tests/qit/package.cjs
+WITH_RUNNER=true bash "$tools/qit-prepare.sh" check
+[[ ! -s "$GITHUB_OUTPUT" ]]
+expect_failure 'both reports' env WITH_RUNNER=true CTRF_PATH=./results/blob bash "$tools/qit-prepare.sh" check
+expect_failure 'both reports' env WITH_RUNNER=true BLOB_PATH=./results/blob/report.zip bash "$tools/qit-prepare.sh" check
+expect_failure 'both reports' env WITH_RUNNER=true CTRF_REPORT='{}' bash "$tools/qit-prepare.sh" check
+# The package still has the directory and run.sh, but is missing this tracked file.
+git add tests/upgrade/data.php
+expect_failure 'Missing QIT fixture: tests/upgrade/data.php' env WITH_RUNNER=true bash "$tools/qit-prepare.sh" check
+echo "module.exports = { files: ['missing.php'] };" > tests/qit/package.cjs
+expect_failure 'Missing QIT fixture: missing.php' env WITH_RUNNER=true bash "$tools/qit-prepare.sh" check
 expect_failure 'needs relative paths' env OMIT_BLOB=true bash "$tools/qit-prepare.sh" build
 bash "$tools/qit-prepare.sh" build
 PACKAGE_ARCHIVE=$(sed -n 's/^archive=//p' "$GITHUB_OUTPUT")

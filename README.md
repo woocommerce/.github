@@ -142,6 +142,10 @@ If broker-backed E2E fails, start a new **Publish release** run from trunk for t
 
 After E2E passes, use **Re-run failed jobs** to retry publishing, deployment, or QIT package publishing. **Re-run all jobs** is rejected once an earlier attempt has successfully pinned the release candidate.
 
+## Checking QIT packages on pull requests
+
+For ready PRs with QIT enabled, workflow changes and changes under `tests/{qit,e2e,fixtures,_support,_data,upgrade}/` or to `tests/integration/fixtures.php`, `bin/hooks/e2e-prepare.sh`, `bin/configure_wp_env.sh`, `.wp-env.test.json`, `package.json` or `pnpm-lock.yaml` require a separate QIT package check. When adding a fixture outside these paths, update [the QIT selector](actions/plugin-release-tools/qit-prepare.sh). The check is independent of the plugin’s product filter.
+
 ## Publishing QIT E2E packages with releases
 
 Set `with.publish-qit-package: true` on the caller's `plugin-release.yml` job and forward its `ORG_PARTNER_SECRET` alongside `ORG_PARTNER_USER`. The build ZIP slug is the QIT namespace. The QIT partner account needs access to the matching WooCommerce.com extension, including for WordPress.org releases. Set `config.woo.release.wpOrgSlug` so the workflow can confirm WordPress.org deployment.

@@ -12,8 +12,6 @@ report_path() {
 }
 
 build_archive() {
-    pnpm install --frozen-lockfile --ignore-scripts
-
     local scratch package archive digest ctrf blob
     scratch=$(mktemp -d "$RUNNER_TEMP/qit-package.XXXXXX")
     package=$(TMPDIR="$scratch" node tests/qit/build.cjs)
@@ -42,6 +40,59 @@ build_archive() {
 
     archive="$scratch/qit-package.zip"
     (cd "$package" && zip -q -r "$archive" .)
+    if [[ $1 == check ]]; then
+        # Discover tests and exercise the real reporters without starting a store or authenticating to QIT.
+        unzip -q "$archive" -d "$scratch/check"
+        local script scripts root=$PWD
+        if [[ -f tests/qit/package.cjs ]]; then
+            node - "$scratch/check" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { files = [], toolingFiles = [] } = require('./tests/qit/package.cjs');
+const required = toolingFiles.map(name => 'tooling/' + name);
+for (const file of files) {
+    const tracked = execFileSync('git', ['ls-files', '-z', '--', file], { encoding: 'utf8' }).split('\0').filter(Boolean);
+    if (!tracked.length) throw new Error('Missing QIT fixture: ' + file);
+    required.push(...tracked);
+}
+for (const file of required) {
+    if (!fs.statSync(path.join(process.argv[2], file), { throwIfNoEntry: false })?.isFile()) throw new Error('Missing QIT fixture: ' + file);
+}
+NODE
+        fi
+        cd "$scratch/check"
+        if ! scripts=$(jq -er '.test.phases | select(.run | length > 0) | .[][] | split(" ") | map(select(startswith("./"))) | first // error("Expected a phase script")' qit-test.json); then
+            echo "::error::The QIT package needs runnable phase scripts." >&2
+            exit 1
+        fi
+        while IFS= read -r script; do
+            if [[ "$script" != ./* || "$script" == *..* || ! -s "$script" ]]; then
+                echo "::error::Invalid or missing QIT phase script: $script" >&2
+                exit 1
+            fi
+            bash -n "$script"
+        done <<< "$scripts"
+        bash -n provision.sh
+        if [[ -f run-env.sh ]]; then bash -n run-env.sh; fi
+        npm ci --ignore-scripts --no-audit --no-fund
+        export QIT_SITE_URL=https://qit.invalid
+        local list=(node node_modules/@playwright/test/cli.js test --config tests/e2e/playwright.qit.config.cjs --list)
+        "${list[@]}"
+        # Discovery writes a CTRF report without executing tests, so zero counts are valid.
+        if [[ ! -f "$ctrf" || ! -s "$ctrf" || ! -d "$blob" ]] ||
+            ! jq -e '.reportFormat == "CTRF" and (.results.tests | type == "array") and
+                (.results.summary | [.tests, .passed, .failed, .skipped] | all(type == "number"))' "$ctrf" > /dev/null ||
+            [[ -z $(find "$blob" -type f -name '*.zip' -size +0c -print -quit) ]]; then
+            echo "::error::Playwright did not write both reports at the paths declared in qit-test.json." >&2
+            exit 1
+        fi
+        # Checkout uses a separately seeded store. Discover it separately without running setup.
+        if jq -e '(.config.woo.e2e.projects // []) | index("checkout")' "$root/package.json" >/dev/null; then
+            TEST_MODE=checkout "${list[@]}" --project=checkout --reporter=list
+        fi
+        return
+    fi
     digest=$(sha256sum -- "$archive")
     printf 'archive=%s\nsha256=%s\n' "$archive" "${digest%% *}" >> "$GITHUB_OUTPUT"
 }
@@ -132,7 +183,18 @@ test_archive() {
 }
 
 case "${1:-}" in
-    build) build_archive ;;
+    changed)
+        # Compare the PR merge commit with its first parent, even in the sparse filter checkout.
+        git diff-tree -r --quiet --no-renames HEAD^ HEAD -- tests/qit tests/e2e tests/fixtures tests/integration/fixtures.php tests/_support tests/_data tests/upgrade \
+            bin/hooks/e2e-prepare.sh bin/configure_wp_env.sh .wp-env.test.json package.json pnpm-lock.yaml || {
+            [[ $? == 1 ]] || exit 1
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+        }
+        ;;
+    build|check)
+        pnpm install --frozen-lockfile --ignore-scripts
+        build_archive "$1"
+        ;;
     test) test_archive ;;
-    *) echo "Pass build or test." >&2; exit 1 ;;
+    *) echo "Pass changed, build, check or test." >&2; exit 1 ;;
 esac

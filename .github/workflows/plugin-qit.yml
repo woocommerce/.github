@@ -283,7 +283,9 @@ jobs:
 
           - name: Install QIT via composer
             shell: bash
-            run: composer require 'woocommerce/qit-cli:1.3.3'
+            run: |
+              composer require 'woocommerce/qit-cli:1.3.3'
+              echo "QIT_HOME=$RUNNER_TEMP/qit" >> "$GITHUB_ENV"
 
           - name: Add Partner and Prepare Environment
             id: prepare-environment
@@ -367,6 +369,7 @@ jobs:
                 -n \
                 > ${{ github.workspace }}/qit-results/qit-activation-results.txt
               echo "exitcode=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+              if [[ -f "$QIT_HOME/last-run.json" ]]; then mv "$QIT_HOME/last-run.json" "$QIT_HOME/activation.json"; fi
 
           - name: Record activation runtime
             if: ${{ !cancelled() && inputs.record-runtime-versions && steps.run-activation-test.outputs.exitcode != '' }}
@@ -561,6 +564,7 @@ jobs:
                 -n \
                 > ${{ github.workspace }}/qit-results/qit-woo-api-results.txt
               echo "exitcode=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+              if [[ -f "$QIT_HOME/last-run.json" ]]; then mv "$QIT_HOME/last-run.json" "$QIT_HOME/woo-api.json"; fi
 
           - name: Record Woo API runtime
             if: ${{ !cancelled() && inputs.record-runtime-versions && steps.run-woo-api-tests.outputs.exitcode != '' }}
@@ -598,6 +602,7 @@ jobs:
                 -n \
                 > ${{ github.workspace }}/qit-results/qit-woo-e2e-results.txt
               echo "exitcode=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+              if [[ -f "$QIT_HOME/last-run.json" ]]; then mv "$QIT_HOME/last-run.json" "$QIT_HOME/woo-e2e.json"; fi
               # A WooCommerce version without its own core E2E package (e.g. a beta) runs a
               # mismatched package, so its result says nothing about the extension; flag it.
               if grep -q 'No test package covers WooCommerce' ${{ github.workspace }}/qit-results/qit-woo-e2e-results.txt; then
@@ -632,6 +637,7 @@ jobs:
                 -n \
                 > ${{ github.workspace }}/qit-results/qit-woo-e2e-stable-results.txt
               echo "exitcode=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+              if [[ -f "$QIT_HOME/last-run.json" ]]; then mv "$QIT_HOME/last-run.json" "$QIT_HOME/woo-e2e-stable.json"; fi
 
           - name: Record Woo E2E stable retry runtime
             if: ${{ !cancelled() && inputs.record-runtime-versions && steps.run-woo-e2e-stable-tests.outputs.exitcode != '' }}
@@ -690,7 +696,10 @@ jobs:
               for f in qit-*-results.txt; do
                 check=${f#qit-}
                 check=${check%-results.txt}
-                id=$(grep -m1 -oE 'Test ID: [0-9]+|qit_results=[0-9]+' "$f" | grep -oE '[0-9]+$' | head -n1) || continue
+                # Local runs save the report in last-run.json even when stdout hides the URL.
+                # Keep the CLI's text output for runtime capture and the no-package fallback.
+                id=$(jq -er '.remote_report | capture("[?&]qit_results=(?<id>[0-9]+)").id' "$QIT_HOME/$check.json" 2>/dev/null) ||
+                  id=$(grep -m1 -oE 'Test ID: [0-9]+|Test run created with ID: [0-9]+|qit_results=[0-9]+' "$f" | grep -oE '[0-9]+$' | head -n1) || continue
                 # `qit get` exits nonzero for a failed run but still prints its record.
                 record=$("$GITHUB_WORKSPACE/vendor/bin/qit" get "$id" --json -n) || true
                 if [ "$PUBLIC_REPO" = 'true' ]; then

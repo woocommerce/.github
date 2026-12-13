@@ -49,6 +49,36 @@ if bash -e cli-summary.sh; then exit 1; fi
 grep -q 'failed on stable WooCommerce' summary
 if grep -q 'Verify registration' summary; then exit 1; fi
 
+# A failed public run has a signed report in QIT's private last-run metadata, not in stdout.
+sed -n '/^          - name: Activation test$/,/^          - name: Record activation runtime$/p' "$root/.github/workflows/plugin-qit.yml" |
+    sed '1,/^            run: |$/d;$d;s/${{ github.workspace }}/$GITHUB_WORKSPACE/g' > activation.sh
+sed -n '/^          - name: Retain QIT run records$/,/^          - name: Upload results$/p' "$root/.github/workflows/plugin-qit.yml" |
+    sed '1,/^            run: |$/d;$d;s/^              //' > retain.sh
+export QIT_HOME="$fixture/home" PUBLIC_REPO=true
+mkdir -p "$QIT_HOME" vendor/bin
+cat > vendor/bin/qit <<'MOCK'
+#!/usr/bin/env bash
+if [[ $1 == run:activation ]]; then
+    echo '{"remote_report":"https://example.test/?qit_results=23.signed"}' > "$QIT_HOME/last-run.json"
+    echo 'Test failed'
+    exit 1
+fi
+[[ $1 == get && $2 == 23 ]] || exit 2
+echo '{"test_run_id":23,"status":"failed","wordpress_version":"7.2","woocommerce_version":"11.4","php_version":"8.4","test_summary":"Activation assertion","test_results_manager_url":"https://example.test/?qit_results=23.signed"}'
+exit 1
+MOCK
+chmod +x vendor/bin/qit
+GITHUB_OUTPUT="$fixture/outputs" bash activation.sh > retained.log 2>&1
+grep -q 'exitcode=1' outputs
+[[ ! -f "$QIT_HOME/last-run.json" ]] || exit 1
+bash -eo pipefail retain.sh >> retained.log 2>&1
+QIT_INPUTS=$(jq '.["test-activation"]="true" | .["test-woo-e2e"]="false"' <<< "$QIT_INPUTS")
+QIT_STEPS='{"run-activation-test":{"outputs":{"exitcode":"1"}}}'
+: > summary
+if bash -e cli-summary.sh; then exit 1; fi
+grep -q 'activation | 23 | failed .*Activation assertion' summary
+if grep -rE '23.signed|Verify registration' qit-results retained.log summary; then exit 1; fi
+
 cat > composer <<'MOCK'
 #!/usr/bin/env bash
 set -eu

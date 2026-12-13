@@ -32,6 +32,41 @@ git -c user.name=Test -c user.email=test@example.test commit --quiet --allow-emp
 git update-ref refs/remotes/origin/trunk HEAD
 git switch --quiet --create change
 
+# Coverage belongs to the individual test leg, including integration-only legs.
+coverage="$actions/report-coverage/summary.py"
+mkdir coverage
+echo '{"scripts":{"test:js":"vitest --coverage"}}' > package.json
+export PHP_COVERAGE=true
+echo '<coverage><project><metrics statements="4" coveredstatements="1"/></project></coverage>' > coverage/clover.xml
+[[ $(python3 "$coverage" coverage-php-integration success) == 'PHP line coverage: 1/4 (25.0%)' ]]
+[[ $(python3 "$coverage" coverage-php-integration failure) == 'PHP line coverage: 1/4 (25.0%)' ]]
+[[ $(python3 "$coverage" coverage-js success) == 'JS line coverage: 1/4 (25.0%)' ]]
+echo '<coverage><project><metrics statements="0" coveredstatements="0"/></project></coverage>' > coverage/clover.xml
+expect_failure python3 "$coverage" coverage-php-integration success
+[[ $(PHP_COVERAGE=false python3 "$coverage" coverage-php-unit success) == 'PHP line coverage: no statements' ]]
+: > coverage/clover.xml
+expect_failure python3 "$coverage" coverage-php-unit success
+rm coverage/clover.xml
+if python3 "$coverage" coverage-php-unit success > coverage-summary 2>/dev/null; then
+    echo "Missing PHP coverage should fail the job." >&2
+    exit 1
+fi
+grep -q 'coverage/clover.xml is missing' coverage-summary
+python3 "$coverage" coverage-php-unit failure
+unset PHP_COVERAGE
+PHP_COVERAGE=false python3 "$coverage" coverage-php-unit success
+
+expect_failure python3 "$coverage" coverage-js success
+python3 "$coverage" coverage-js failure
+python3 "$coverage" coverage-js skipped
+echo '{"config":{"wooLocalCi":{"jsCoverage":true}}}' > package.json
+expect_failure python3 "$coverage" coverage-js success
+echo '{"config":{"wooLocalCi":{"jsCoverage":false}}}' > package.json
+python3 "$coverage" coverage-js success
+echo '{"scripts":{"test:js":"vitest"}}' > package.json
+python3 "$coverage" coverage-js success
+rm package.json
+
 # Run the actual reusable workflow's prepare step against both runner interfaces.
 awk '
     /^      - name: Setup Environment$/ { step = 1; next }

@@ -1,0 +1,29 @@
+name: Refine PR checks
+description: Keep metadata and static-analysis changes out of the product build.
+inputs:
+  workflows:
+    description: Matching workflow paths as JSON, or null for a large change.
+    required: true
+  product:
+    description: Matching product paths as JSON, or null for a large change.
+    required: true
+  php:
+    description: Whether PHP checks are selected.
+    required: true
+outputs:
+  workflows:
+    description: Run every check.
+    value: ${{ steps.route.outputs.workflows }}
+  product:
+    description: Build and test the plugin ZIP.
+    value: ${{ steps.route.outputs.product }}
+runs:
+  using: composite
+  steps:
+    - id: route
+      shell: bash
+      env:
+        WORKFLOWS: ${{ inputs.workflows }}
+        PRODUCT: ${{ inputs.product }}
+        PHP: ${{ inputs.php }}
+      run: bash "$GITHUB_ACTION_PATH/filter.sh" >> "$GITHUB_OUTPUT"

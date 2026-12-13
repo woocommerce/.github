@@ -227,7 +227,7 @@ jobs:
 
       # Extra runs that need their own process, such as a group that loads another plugin.
       - name: Run repository PHPUnit steps
-        if: hashFiles('bin/hooks/php-tests.sh') != ''
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' && hashFiles('bin/hooks/php-tests.sh') != '' }}
         env:
           SUITE: ${{ inputs.suite }}
         run: |

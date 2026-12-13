@@ -44,7 +44,7 @@ except (OSError, ET.ParseError, KeyError, ValueError):
         sys.exit(0)
     message = f"{language} coverage: expected {report} is missing, empty or has invalid metrics."
     print(message)
-    sys.exit(message)
+    sys.exit(f"::error::{message}")
 
 if statements:
     print(f"{language} line coverage: {covered}/{statements} ({100 * covered / statements:.1f}%)")

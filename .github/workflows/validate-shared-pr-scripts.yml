@@ -187,6 +187,27 @@ jobs:
           plugin-root: example
           main-file: example.php
           test-version: '7.4-8.5'
+      - name: Reject a missing Clover report
+        id: missing-coverage
+        continue-on-error: true
+        uses: $/actions/report-coverage
+        with:
+          artifact: coverage-php-fixture-${{ github.run_attempt }}
+          php-coverage: 'true'
+          test-outcome: success
+      - name: Verify the missing report failed and prepare a valid report
+        env:
+          MISSING_OUTCOME: ${{ steps.missing-coverage.outcome }}
+        run: |
+          test "$MISSING_OUTCOME" = failure
+          mkdir coverage
+          echo '<coverage><project><metrics statements="4" coveredstatements="1"/></project></coverage>' > coverage/clover.xml
+      - name: Accept a valid Clover report
+        uses: $/actions/report-coverage
+        with:
+          artifact: coverage-php-fixture-${{ github.run_attempt }}
+          php-coverage: 'true'
+          test-outcome: success
       # actionlint 1.7.12 recognizes local actions only under ./actions/.
       - name: Resolve same-repository actions for linting
         run: |

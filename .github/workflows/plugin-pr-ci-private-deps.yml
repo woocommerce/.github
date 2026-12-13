@@ -91,7 +91,8 @@ jobs:
           if: steps.categories.outputs.php == 'true' || steps.categories.outputs.workflows == 'true'
           run: |
             if [[ -f tools/php-stubs/composer.json ]]; then
-              jq -r 'any(.repositories[]? | objects; .type == "path" and (.url | ltrimstr("./") | rtrimstr("/")) == "package") |
+              jq -r 'any(.repositories[]? | objects; .type == "path" and
+                (.url | (startswith("/") | not) and (split("/") - ["", "."]) == ["package"])) |
                 "required=\(.)"' tools/php-stubs/composer.json >> "$GITHUB_OUTPUT"
             fi
 

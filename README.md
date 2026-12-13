@@ -68,12 +68,12 @@ Public repositories can pass `playground-files` to package the listed PHP fixtur
 
 To share a PR ZIP, keep `Test the build` as the caller and move the PR CI trigger types, `ci`, version check and `Required checks` jobs into that workflow. Keep per-PR concurrency and the preview's actor exclusions. Allow every triggering action to prepare a preview, including edits and draft transitions that can cancel a previous run.
 
-- On ready PRs eligible for previews, a read-only `package` job calls `plugin-build-zip.yml`.
-- Both `ci` (broker) and `preview` need that job and pass `pr-candidate: ${{ needs.package.result == 'success' && toJSON(needs.package.outputs) || '' }}`.
+- On ready PRs eligible for previews, a read-only `package` job calls `plugin-build-zip.yml` with `artifact-name: preview-candidate-zip` so a fallback CI build can use its own artifact name.
+- Use `plugin-pr-ci-private-deps.yml` for `ci`. Both `ci` and `preview` need the package job and pass `pr-candidate: ${{ needs.package.result == 'success' && toJSON(needs.package.outputs) || '' }}`.
 - Run `ci` with `if: ${{ !cancelled() }}` so it still reports independent checks and builds when needed if the package failed or was skipped.
 - Run `preview` with `!cancelled() && (needs.package.result == 'success' || needs.package.result == 'skipped')` alongside the actor check. Drafts get a standalone preview.
 
-Keep the version check's `contents: read` permission and give comment write permission to the preview caller alone. When the pin includes the QIT archive checks from WOOPRD-4373, set `check-qit-package: true` on the producing `package` job. CI verifies the shared ZIP without running its build steps again. The shared ZIP must be from this workflow run and match the PR merge commit. Do not pass it to release jobs or combine it with `checkout-ref`.
+Keep the version check's `contents: read` permission and give comment write permission to the preview caller alone. CI verifies the shared ZIP without running its build steps again. The shared ZIP must be from this workflow run and match the PR merge commit. Do not pass it to release jobs or combine it with `checkout-ref`.
 
 ## Local changelog and version checks
 

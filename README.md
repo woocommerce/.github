@@ -7,6 +7,7 @@ Plugin repositories keep the event triggers, required checks, and repository set
 | Plugin caller | Trigger | Shared workflow |
 | --- | --- | --- |
 | `ci.yml` | Pull request | `plugin-pr-ci.yml` |
+| `ci-trunk.yml` | Push to the default branch | `plugin-trunk-ci.yml` or `plugin-trunk-ci-private-deps.yml` |
 | `ci-cron.yml` and `ci-cron-qit.yml` | Schedule or manual dispatch | `plugin-cron-ci.yml` and `plugin-cron-qit.yml` |
 | `manual-ci.yml` | Manual dispatch | `plugin-test-runner.yml` or `plugin-test-runner-private-deps.yml` |
 | `release-start.yml` | Manual dispatch | `plugin-release-start.yml` |
@@ -77,6 +78,20 @@ To share a PR ZIP, keep `Test the build` as the caller and move the PR CI trigge
 - Run `preview` with `!cancelled() && (needs.package.result == 'success' || needs.package.result == 'skipped')` alongside the actor check. Drafts get a standalone preview.
 
 Keep the version check's `contents: read` permission and give comment write permission to the preview caller alone. CI verifies the shared ZIP without running its build steps again. The shared ZIP must be from this workflow run and match the PR merge commit. Do not pass it to release jobs or combine it with `checkout-ref`.
+
+## Default-branch CI
+
+Call the trunk workflow on every push to the plugin's default branch. Each run checks the pushed SHA without local receipts or PR path filters and uses the regular PHP test matrix. PHP lint passes the previous branch tip to `composer check:php` and tries to fetch it if checkout missed it. If that commit is unavailable, for example after recreating the branch, checks that need a comparison base can fail. The `Check results` job fails when an applicable check fails, is cancelled, or skips.
+
+Use `plugin-trunk-ci.yml` for plugins without private CI dependencies. Give the caller `contents: read` and `actions: read`.
+
+Use `plugin-trunk-ci-private-deps.yml` for plugins with private CI dependencies. Grant the caller `contents: read`, `id-token: write`, and `actions: write`. List the private dependencies and versions used by both PHP suites, PHPStan and E2E in `.github/a8c-apps.json`. PR CI's unit suite uses no broker downloads, so a repo set up for PR CI may need to add unit test dependencies. Include the broker workflow if the consumer sets `downloadWorkflows`.
+
+Other refs can restore the default branch's cache until cleanup. Keep fork PR workflows disabled in private repositories. In public repositories, the broker requires approval for all external contributors' fork PR workflows. Follow the [public consumer requirements](https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md#public-consumers) before granting access.
+
+The broker workflow deletes the current run's cache after its consumers finish. It also deletes caches that completed trunk run attempts left behind. Use **Re-run all jobs** when retrying a broker run.
+
+Wire the caller without path filters or branch-wide concurrency so each push gets its own run. Verify the first run on the default branch. Forward the Slack channel and webhook if the team wants failure notifications.
 
 ## Local changelog and version checks
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+output=${1:?Provide a destination for the example ZIP.}
 root=$(cd "$(dirname "$0")/.." && pwd)
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
@@ -28,4 +29,5 @@ zip -q deps/woocommerce/all-plugins/example.zip example/example.php
 DEPS="$fixture/deps" RUNNER_TEMP="$fixture" GITHUB_ENV="$fixture/env" PLUGINS='' \
     bash "$root/actions/unpack-private-dependencies/unpack.sh"
 cmp example/example.php plugins/example/example.php
-cp plugin-zips/example.zip "$1"
+cd - > /dev/null
+cp "$fixture/plugin-zips/example.zip" "$output"

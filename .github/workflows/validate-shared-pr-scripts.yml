@@ -160,7 +160,9 @@ jobs:
           ci-result: skipped
           version-result: success
       - name: Require a failed verdict for skipped CI
-        run: test "${{ steps.skipped.outcome }}" = failure
+        env:
+          SKIPPED_OUTCOME: ${{ steps.skipped.outcome }}
+        run: test "$SKIPPED_OUTCOME" = failure
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         id: upload
         with:

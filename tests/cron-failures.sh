@@ -31,6 +31,24 @@ grep -qF 'failed | 12 | 7.2 | 11.4 | 8.4 | API assertion' summary
 if bash -e summary.sh; then exit 1; fi
 grep -qF 'No QIT report' summary
 
+# The stable attempt decides Woo E2E when the requested version has no matching package.
+sed -n '/^          - name: Summarize QIT results$/,$p' "$root/.github/workflows/plugin-qit.yml" |
+    sed '1,/^            run: |$/d;s/^              //' > cli-summary.sh
+export GITHUB_WORKSPACE="$fixture"
+export QIT_INPUTS='{"wait":true,"options":"","test-woo-e2e":"true","test-woo-api":"false","test-activation":"false",
+    "test-phpcompatibility":"false","test-security":"false","test-phpstan":"false","test-malware":"false",
+    "test-plugin-check":"false","test-validation":"false","test-api-fuzz":"false"}'
+export QIT_STEPS='{"run-woo-e2e-tests":{"outputs":{"exitcode":"1","nopackage":"true"}},"run-woo-e2e-stable-tests":{"outputs":{"exitcode":"1"}}}'
+mkdir qit-results
+echo '{"test_run_id":21,"status":"failed","wordpress_version":"7.2","woocommerce_version":"11.4","php_version":"8.4"}' > qit-results/woo-e2e.record.json
+if bash -e cli-summary.sh; then exit 1; fi
+grep -q 'failed on stable WooCommerce.*Verify registration' summary
+jq '.test_run_id = 22' qit-results/woo-e2e.record.json > qit-results/woo-e2e-stable.record.json
+: > summary
+if bash -e cli-summary.sh; then exit 1; fi
+grep -q 'failed on stable WooCommerce' summary
+if grep -q 'Verify registration' summary; then exit 1; fi
+
 cat > composer <<'MOCK'
 #!/usr/bin/env bash
 set -eu

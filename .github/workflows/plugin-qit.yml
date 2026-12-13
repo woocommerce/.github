@@ -739,6 +739,12 @@ jobs:
               inputs = json.loads(os.environ['QIT_INPUTS'])
               steps = json.loads(os.environ['QIT_STEPS'])
               results_dir = os.path.join(os.environ['GITHUB_WORKSPACE'], 'qit-results')
+
+              def registration_hint(name):
+                  if os.path.isfile(os.path.join(results_dir, name + '.record.json')):
+                      return ''
+                  return ' — no QIT record. Verify registration before resubmitting.'
+
               # Exit 3 is also used for warnings with findings. Only the saved record can waive it.
               fuzz_not_applicable = False
               if steps.get('run-api-fuzz-test', {}).get('outputs', {}).get('exitcode') == '3':
@@ -788,6 +794,8 @@ jobs:
                               result = 'passed on stable WooCommerce; requested version not verified (no matching test package)'
                           else:
                               result = 'failed on stable WooCommerce (exit ' + (stable or 'none') + '); requested version not verified (no matching test package)'
+                              if stable:
+                                  result += registration_hint('woo-e2e-stable')
                               failed = True
                       elif code == '0':
                           result = 'submitted' if async_managed and check not in synchronous else 'passed'
@@ -796,8 +804,7 @@ jobs:
                       else:
                           result = 'failed (exit ' + code + ')'
                           name = 'php-compatibility' if check == 'phpcompatibility' else check
-                          if not os.path.isfile(os.path.join(results_dir, name + '.record.json')):
-                              result += ' — no QIT record. Verify registration before resubmitting.'
+                          result += registration_hint(name)
                           failed = True
                       summary.write('| ' + check + ' | ' + result + ' |\n')
                   records = sorted(glob.glob(os.path.join(results_dir, '*.record.json')))

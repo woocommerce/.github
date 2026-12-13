@@ -15,9 +15,13 @@ def expects_coverage(language):
     if isinstance(declared, bool):
         return declared
     # Existing Vitest callers opt in through their test command.
-    command = package.get("scripts", {}).get("test:js", "").split()
-    flags = {"--coverage", "--coverage=true", "--coverage.enabled", "--coverage.enabled=true"}
-    return bool(flags.intersection(command))
+    args = iter(package.get("scripts", {}).get("test:js", "").split())
+    for arg in args:
+        if arg in ("--coverage", "--coverage.enabled"):
+            return next(args, None) != "false"
+        if arg in ("--coverage=true", "--coverage.enabled=true"):
+            return True
+    return False
 
 
 artifact, outcome = sys.argv[1:]
@@ -36,7 +40,7 @@ try:
     if not 0 <= covered <= statements or (required and statements == 0):
         raise ValueError
 except (OSError, ET.ParseError, KeyError, ValueError):
-    if outcome != "success":
+    if not required:
         sys.exit(0)
     message = f"{language} coverage: expected {report} is missing, empty or has invalid metrics."
     print(message)

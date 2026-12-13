@@ -46,6 +46,7 @@ expect_failure python3 "$coverage" coverage-php-integration success
 [[ $(PHP_COVERAGE=false python3 "$coverage" coverage-php-unit success) == 'PHP line coverage: no statements' ]]
 : > coverage/clover.xml
 expect_failure python3 "$coverage" coverage-php-unit success
+PHP_COVERAGE=false python3 "$coverage" coverage-php-unit success
 rm coverage/clover.xml
 if python3 "$coverage" coverage-php-unit success > coverage-summary 2>/dev/null; then
     echo "Missing PHP coverage should fail the job." >&2
@@ -61,7 +62,9 @@ python3 "$coverage" coverage-js failure
 python3 "$coverage" coverage-js skipped
 echo '{"config":{"wooLocalCi":{"jsCoverage":true}}}' > package.json
 expect_failure python3 "$coverage" coverage-js success
-echo '{"config":{"wooLocalCi":{"jsCoverage":false}}}' > package.json
+echo '{"config":{"wooLocalCi":{"jsCoverage":false}},"scripts":{"test:js":"vitest --coverage"}}' > package.json
+python3 "$coverage" coverage-js success
+echo '{"scripts":{"test:js":"vitest --coverage false"}}' > package.json
 python3 "$coverage" coverage-js success
 echo '{"scripts":{"test:js":"vitest"}}' > package.json
 python3 "$coverage" coverage-js success

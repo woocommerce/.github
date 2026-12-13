@@ -8,7 +8,8 @@ name: Pull request CI
 # trigger, the concurrency group and the `Required checks` job that branch protection requires,
 # which passes only when this workflow succeeded.
 #
-# Like plugin-pr-ci.yml, except that the integration suite and E2E get their private plugins from the
+# This workflow gates PHP integrations on config.woo.capabilities.integration independently of
+# the E2E setting config.woo.pullRequests.privatePlugins. Both suites get private plugins from the
 # private dependencies broker instead of ORG_DOWNLOADS: they must be in the caller's
 # .github/a8c-apps.json, and bin/hooks/e2e-prepare.sh must take them from WOO_PRIVATE_PLUGINS_DIR
 # or WOO_PRIVATE_PLUGIN_ZIPS_DIR (plugin-e2e-private-deps.yml). PHPStan gets the private stubs the same
@@ -148,7 +149,7 @@ jobs:
       permissions:
         contents: read
       outputs:
-        json: ${{ steps.config.outputs.json }}
+        json: ${{ steps.pr-config.outputs.json }}
         WC_VERSION: ${{ steps.extract-commit-values.outputs.WC_VERSION }}
         WP_VERSION: ${{ steps.extract-commit-values.outputs.WP_VERSION }}
         PHP_VERSION: ${{ steps.extract-commit-values.outputs.PHP_VERSION }}
@@ -156,6 +157,16 @@ jobs:
         - name: Read config.woo
           id: config
           uses: $/actions/read-plugin-config
+
+        # Only an explicitly cron-only suite opts out. An empty matrix must still fail planning.
+        - name: Select PHP integrations for PRs
+          id: pr-config
+          env:
+            CONFIG: ${{ steps.config.outputs.json }}
+          run: |
+            jq -r 'if (.integration.legs | length > 0 and all(.scheduledOnly == true))
+              then .capabilities.integration = false else . end |
+              "json=\(tojson)"' <<< "$CONFIG" >> "$GITHUB_OUTPUT"
 
         # Empty values keep each suite's default versions.
         - name: Read test versions from the PR head commit
@@ -266,13 +277,12 @@ jobs:
         id-token: write
       uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@1ac1d296d3f6dd3611bf950d8f6c392c6dd1208d # v1.0.1
 
-    # config.woo.pullRequests.privatePlugins: the suite needs private plugins in every run, so
-    # same-repository pull requests get them from the broker and fork pull requests skip it with a
-    # warning below.
+    # PHP integrations always need the broker, independently of whether E2E needs private plugins.
+    # Fork pull requests skip the suite with a warning below.
     integration-tests:
       name: PHP integration
       needs: [changes, config, deps]
-      if: ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && fromJSON(needs.config.outputs.json).capabilities.integration && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name == github.repository }}
+      if: ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && fromJSON(needs.config.outputs.json).capabilities.integration && github.event.pull_request.head.repo.full_name == github.repository }}
       uses: ./.github/workflows/plugin-phpunit-private-deps.yml
       with:
         suite: integration
@@ -320,8 +330,8 @@ jobs:
       if: ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' }}
       uses: ./.github/workflows/plugin-build-zip.yml
 
-    # Like integration-tests above for config.woo.pullRequests.privatePlugins. Runs whether deps ran
-    # or was skipped (no private plugins needed), but not when it failed.
+    # Only skip E2E on forks when config.woo.pullRequests.privatePlugins requires private plugins.
+    # Run whether deps ran or was skipped, but not when it failed.
     e2e-tests:
       name: E2E tests
       needs: [changes, config, build_project, deps]
@@ -370,16 +380,16 @@ jobs:
             "qit-package": ${{ needs.changes.outputs.qit == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.qit }},
             "plugin-check": ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.pluginCheck }},
             "php-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.phpunit }},
-            "integration-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.integration && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name == github.repository }},
+            "integration-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.integration && github.event.pull_request.head.repo.full_name == github.repository }},
             "build_project": ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' }},
             "e2e-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.e2e && (!fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository) }}
           }
-        # Checks that need private plugins (config.woo.pullRequests.privatePlugins) and are skipped
+        # Checks that need private plugins and are skipped
         # for fork pull requests. Once the whole diff is reviewed, a reviewer can run them from a
         # branch in this repository, where the code gets the private plugins.
         CI_FORK_SKIPPED: >-
           {
-            "integration-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.integration && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name != github.repository }},
+            "integration-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.integration && github.event.pull_request.head.repo.full_name != github.repository }},
             "e2e-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.e2e && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name != github.repository }}
           }
       steps:

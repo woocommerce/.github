@@ -42,8 +42,8 @@ permissions:
 jobs:
 
     # Detect which kinds of files changed so each check runs only when its
-    # inputs change. A workflow change counts as every kind of change, so CI
-    # edits exercise the whole pipeline. The patterns are the repository's
+    # inputs change. Workflow changes exercise the whole pipeline. Templates,
+    # issue forms and CODEOWNERS alone do not. The patterns are the repository's
     # .github/paths-filter.yml and .github/product-filter.yml.
     changes:
       name: Detect changes

@@ -28,7 +28,9 @@ for ( const broker of [ false, true ] ) {
 		assert.throws( () => select( { 'qit-tests': 'Unknown' } ), /Unsupported QIT/ );
 		for ( const suite of [ 'Unit Tests', 'E2E Tests' ] ) {
 			for ( const version of [ 'wp-version', 'wc-version' ] ) {
-				assert.throws( () => select( { 'extension-tests': suite, [ version ]: 'rc' } ), /Unsupported extension/ );
+				for ( const qit of [ 'None', prerelease ] ) {
+					assert.throws( () => select( { 'extension-tests': suite, 'qit-tests': qit, [ version ]: 'rc' } ), /Extension Tests.*All.*Plugin Check.*None/ );
+				}
 			}
 		}
 	} );

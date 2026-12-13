@@ -188,6 +188,19 @@ NODE
 MOCK
 
 chmod +x mock-bin/*
+
+# Only changes to package inputs should start the PR check.
+git init --quiet
+git -c user.name=Test -c user.email=test@example.test commit -qm Base --allow-empty
+git add tests/qit/build.cjs
+git -c user.name=Test -c user.email=test@example.test commit -qm Builder
+GITHUB_OUTPUT=selection bash "$tools/qit-prepare.sh" changed
+grep -qx 'changed=true' selection
+git add candidate.zip
+git -c user.name=Test -c user.email=test@example.test commit -qm Unrelated
+GITHUB_OUTPUT=unrelated bash "$tools/qit-prepare.sh" changed
+[[ ! -s unrelated ]]
+
 # The PR check needs neither registry credentials nor live stores. This fixture omits run.sh.
 expect_failure 'Invalid or missing QIT phase script: ./run.sh' bash "$tools/qit-prepare.sh" check
 expect_failure 'needs relative paths' env OMIT_BLOB=true bash "$tools/qit-prepare.sh" check

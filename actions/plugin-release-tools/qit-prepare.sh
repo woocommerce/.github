@@ -172,12 +172,18 @@ test_archive() {
 }
 
 case "${1:-}" in
-    build)
-        pnpm install --frozen-lockfile --ignore-scripts
-        build_archive build
+    changed)
+        # Compare the PR merge commit with its first parent, even in the sparse filter checkout.
+        git diff --quiet --no-renames HEAD^ HEAD -- tests/qit tests/e2e tests/fixtures tests/integration/fixtures.php tests/_support tests/_data tests/upgrade \
+            bin/hooks/e2e-prepare.sh bin/configure_wp_env.sh .wp-env.test.json package.json pnpm-lock.yaml || {
+            [[ $? == 1 ]] || exit 1
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+        }
         ;;
-    # PR packaging has already installed the locked dependencies.
-    check) build_archive check ;;
+    build|check)
+        pnpm install --frozen-lockfile --ignore-scripts
+        build_archive "$1"
+        ;;
     test) test_archive ;;
-    *) echo "Pass build, check or test." >&2; exit 1 ;;
+    *) echo "Pass changed, build, check or test." >&2; exit 1 ;;
 esac

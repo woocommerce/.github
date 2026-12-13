@@ -53,6 +53,7 @@ jobs:
         contents: read
         pull-requests: read
       outputs:
+        qit: ${{ steps.qit.outputs.changed }}
         php: ${{ steps.categories.outputs.php == 'true' || steps.route.outputs.workflows == 'true' }}
         frontend: ${{ steps.categories.outputs.frontend == 'true' || steps.route.outputs.workflows == 'true' }}
         docs: ${{ steps.categories.outputs.docs == 'true' || steps.route.outputs.workflows == 'true' }}
@@ -63,7 +64,16 @@ jobs:
           uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
           with:
             persist-credentials: false
+            fetch-depth: 2
             sparse-checkout: .github
+        - uses: $/actions/plugin-release-tools
+          id: tools
+        - name: Detect QIT package changes
+          id: qit
+          if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+          env:
+            TOOLS: ${{ steps.tools.outputs.directory }}
+          run: bash "$TOOLS/qit-prepare.sh" changed
         # Note: paths-filter uses picomatch, so markdown is matched with
         # '**/*.md', not GitHub's native '**.md'.
         - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -156,6 +166,14 @@ jobs:
 
     # The jobs below run only for ready-for-review PRs.
 
+    qit-package:
+      name: QIT package
+      needs: [changes, config]
+      if: ${{ needs.changes.outputs.qit == 'true' && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.qit }}
+      uses: ./.github/workflows/plugin-check-qit-package.yml
+      with:
+        slug: ${{ fromJSON(needs.config.outputs.json).slug }}
+
     plugin-check:
       name: Plugin Check
       needs: [changes, config, build_project]
@@ -203,8 +221,6 @@ jobs:
       needs: changes
       if: ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' }}
       uses: ./.github/workflows/plugin-build-zip.yml
-      with:
-        check-qit-package: ${{ github.event_name == 'pull_request' }}
 
     # Like integration-tests above for config.woo.pullRequests.privatePlugins.
     e2e-tests:
@@ -234,7 +250,7 @@ jobs:
     results:
       name: Check results
       if: ${{ always() }}
-      needs: [changes, config, spelling, php-lint, phpstan, js-lint, actionlint, plugin-check, php-tests, integration-tests, build_project, e2e-tests]
+      needs: [changes, config, spelling, php-lint, phpstan, js-lint, actionlint, qit-package, plugin-check, php-tests, integration-tests, build_project, e2e-tests]
       runs-on: ubuntu-latest
       timeout-minutes: 5
       permissions: {}
@@ -253,6 +269,7 @@ jobs:
             "phpstan": ${{ needs.changes.outputs.php == 'true' }},
             "js-lint": ${{ needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.js && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true') }},
             "actionlint": ${{ needs.changes.outputs.workflows == 'true' }},
+            "qit-package": ${{ needs.changes.outputs.qit == 'true' && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.qit }},
             "plugin-check": ${{ github.event.pull_request.draft == false && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.pluginCheck }},
             "php-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.phpunit }},
             "integration-tests": ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.integration && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name == github.repository }},

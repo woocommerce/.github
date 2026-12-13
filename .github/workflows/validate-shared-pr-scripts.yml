@@ -7,6 +7,7 @@ on:
       - README.md
       - .github/workflows/plugin-pr-ci*.yml
       - .github/workflows/plugin-build-zip.yml
+      - .github/workflows/plugin-check-qit-package.yml
       - .github/workflows/plugin-cron-ci.yml
       - .github/workflows/plugin-cron-qit.yml
       - .github/workflows/plugin-e2e.yml

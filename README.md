@@ -112,6 +112,10 @@ QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks
 
 See the plugin's `AGENTS.md` for release steps and local commands. [Start Release](.github/workflows/plugin-release-start.yml) prepares the branch and opens the release PR. [Publish release](.github/workflows/plugin-release.yml) uses the verified candidate. Use **Re-run failed jobs** for a publish retry once the candidate has been pinned.
 
+## Checking QIT packages on pull requests
+
+For ready PRs with QIT enabled, product changes under `tests/{qit,e2e,fixtures,_support,_data,upgrade}/` or to `tests/integration/fixtures.php`, `bin/hooks/e2e-prepare.sh`, `bin/configure_wp_env.sh`, `.wp-env.test.json`, `package.json` or `pnpm-lock.yaml` require a separate QIT package check. When adding a fixture outside these paths, update [the selector](actions/plugin-release-tools/qit-prepare.sh) and the plugin's `.github/product-filter.yml`.
+
 ## Publishing QIT E2E packages with releases
 
 Set `with.publish-qit-package: true` on the caller's `plugin-release.yml` job and forward its `ORG_PARTNER_SECRET` alongside `ORG_PARTNER_USER`. The build ZIP slug is the QIT namespace. The QIT partner account needs access to the matching WooCommerce.com extension, including for WordPress.org releases. Set `config.woo.release.wpOrgSlug` so the workflow can confirm WordPress.org deployment.

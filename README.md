@@ -34,6 +34,26 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 
+### Local CI receipts
+
+Both shared PR workflows support `gh local-ci` on same-repository pull requests. Before opting in, verify that a separate workflow runs the plugin's full CI suite without receipts on every push to the base branch or as a required merge-queue check. Run spelling, PHP and JavaScript checks, PHPStan, workflow lint, PHPUnit, integration tests, the package build, Plugin Check, and E2E as applicable to the plugin. A base-branch run tests the commit that landed. A merge-queue run tests the candidate before it lands.
+
+Keep `plugin-pr-ci.yml` and `plugin-pr-ci-private-deps.yml` on the `pull_request` trigger. They use pull request metadata to select jobs, so adding a `push` or `merge_group` trigger can skip suites such as integration tests and E2E with private plugins. If you use a merge queue, make sure the branch's required checks report on `merge_group`.
+
+To opt in, give the caller job the display name `CI`, set `with.local-ci-receipts: true`, grant it `checks: read`, and add an enabled `.github/local-ci.json` on the plugin's base branch.
+
+Require the caller's aggregate `Required checks` job and run PR CI on `ready_for_review`. Draft runs fail that required check. Marking the PR ready runs the applicable jobs that drafts defer. Workflow changes run all applicable jobs in Actions without receipts.
+
+A receipt must come from the Woo Local CI Checks App and match the job, config, PR head commit, and PR base commit. The App identifies the publisher application. The client supplies the claimed author, so the verifier trusts authorized App users with write access to the repository. It checks that the claim names the PR author and that the author still has write access. An accepted passing receipt can satisfy a PR check on its own. The separate workflow runs the check independently.
+
+Keep your branch up to date with the PR base before recording receipts. Actions runs the check when the receipt's base SHA differs from the event's base SHA or the PR head tree differs from the tree Actions checks out.
+
+Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitutions. Trigger a fresh PR workflow run and verify that the affected checks run in Actions. Reruns can retain the original workflow inputs, and rerunning only failed jobs can reuse the previous receipt decision. A new run also picks up changes to `enabled` in the base branch config.
+
+Set a rule's `sampleRate` to an integer from 0 to 100. Actions reruns that percentage of jobs with passing receipts and compares the results. The sample bucket is deterministic and predictable from the PR head and job name. Use it to measure whether local and Actions results agree.
+
+Markdown-only JavaScript jobs can use a receipt. A job that runs frontend unit tests can use a receipt only when `package.json` sets `config.wooLocalCi.jsCoverage` to `false`. Set it only for suites that produce no coverage report. Other frontend test jobs run in Actions and can upload the report. PHPStan runs in Actions for the private-dependencies workflow and for stubs from a custom Composer repository.
+
 To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` from the plugin caller. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.
 
 Set capabilities, versions, packaging options, and release product IDs in `package.json` under `config.woo`. The [configuration action](actions/read-plugin-config/action.yml) validates those settings with the WooCommerce reader and schema from one reviewed commit. The reader runs with Bash and jq before plugin dependency installation. Repository-specific setup belongs in the documented `bin/hooks/` scripts and package commands. These run in the checkout that supplies the candidate code.
@@ -106,7 +126,7 @@ QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks
 
 ## Updating the plugin callers
 
-1. Review the shared diff and record its full commit SHA. Pin reusable workflows and actions to the reviewed SHA in the plugin callers.
+1. Review the shared diff and record its full commit SHA. Pin reusable workflows and actions to the reviewed SHA in the plugin callers. If a caller already enables local CI receipts, verify its full receipt-free run before updating the pin.
 2. Start with Bookings Availability. Exercise the required contexts, a PR with explicit test versions, and any scheduled or manual path the change touches.
 3. Check repository-specific behavior in Accommodation Bookings, the Back in Stock Notifications Migrator, Coupon Campaigns, and Product Bundles. Then roll out to the remaining plugins.
 

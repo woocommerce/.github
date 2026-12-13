@@ -22,8 +22,11 @@ name: Pull request CI
 #       actions: write
 #       pull-requests: read
 #       id-token: write
+#       checks: read
 #     uses: woocommerce/.github/.github/workflows/plugin-pr-ci-private-deps.yml@<commit SHA>
 #     with:
+#       # Before enabling, see the local CI receipts opt-in requirements in README.md.
+#       local-ci-receipts: true
 #       slack-channel: '#team-ci'
 #     secrets:
 #       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
@@ -31,6 +34,10 @@ name: Pull request CI
 on:
   workflow_call:
     inputs:
+      local-ci-receipts:
+        description: Verify local CI receipts for eligible same-repository pull requests.
+        type: boolean
+        default: false
       slack-channel:
         description: Slack destination. Leave blank to skip notifications.
         type: string
@@ -40,10 +47,28 @@ on:
       SLACK_WEBHOOK_URL:
         required: false
 
-permissions:
-  contents: read
-
 jobs:
+
+    # Inherit the caller's checks: read grant for this trusted, checkout-free lookup.
+    # Keep explicit permissions on the other inline jobs.
+    local-ci:
+      name: Local CI receipts
+      needs: changes
+      # Exercise the entire Actions workflow after changes to its inputs.
+      if: ${{ inputs.local-ci-receipts && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.workflows == 'false' }}
+      runs-on: ubuntu-latest
+      timeout-minutes: 2
+      continue-on-error: true
+      outputs:
+        receipts: ${{ steps.lookup.outcome == 'success' && steps.lookup.outputs.receipts || '{}' }}
+      steps:
+        - name: Verify local CI receipts
+          id: lookup
+          uses: $/actions/local-ci-receipts
+          with:
+            disabled: ${{ vars.LOCAL_CI_RECEIPTS_DISABLED }}
+            frontend: ${{ needs.changes.outputs.frontend != 'false' }}
+            private-phpstan: 'true'
 
     # Detect which kinds of files changed so each check runs only when its
     # inputs change. A workflow change counts as every kind of change, so CI
@@ -88,6 +113,8 @@ jobs:
       name: Read PR metadata
       runs-on: ubuntu-latest
       timeout-minutes: 5
+      permissions:
+        contents: read
       outputs:
         json: ${{ steps.config.outputs.json }}
         WC_VERSION: ${{ steps.extract-commit-values.outputs.WC_VERSION }}
@@ -105,15 +132,20 @@ jobs:
 
     spelling:
       name: Spelling
+      needs: local-ci
+      if: ${{ !cancelled() }}
       uses: ./.github/workflows/plugin-spell-check.yml
+      with:
+        local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
 
     php-lint:
       name: PHP
-      needs: [changes, config]
-      if: ${{ needs.changes.outputs.php == 'true' }}
+      needs: [changes, config, local-ci]
+      if: ${{ !cancelled() && needs.changes.result == 'success' && needs.config.result == 'success' && needs.changes.outputs.php == 'true' }}
       uses: ./.github/workflows/plugin-php-lint.yml
       with:
         event-config: ${{ needs.config.outputs.json }}
+        local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
 
     phpstan:
       name: PHPStan
@@ -125,17 +157,18 @@ jobs:
 
     js-lint:
       name: JS Linting
-      needs: [changes, config]
-      if: ${{ fromJSON(needs.config.outputs.json).capabilities.js && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true') }}
+      needs: [changes, config, local-ci]
+      if: ${{ !cancelled() && needs.changes.result == 'success' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.js && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true') }}
       uses: ./.github/workflows/plugin-js-lint.yml
       with:
         frontend: ${{ needs.changes.outputs.frontend == 'true' }}
         docs: ${{ needs.changes.outputs.docs == 'true' }}
+        local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
 
     actionlint:
       name: Workflow lint
       needs: changes
-      if: ${{ needs.changes.outputs.workflows == 'true' }}
+      if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.workflows == 'true' }}
       runs-on: ubuntu-latest
       timeout-minutes: 5
       permissions:

@@ -201,6 +201,19 @@ git -c user.name=Test -c user.email=test@example.test commit -qm Unrelated
 GITHUB_OUTPUT=unrelated bash "$tools/qit-prepare.sh" changed
 [[ ! -s unrelated ]]
 
+# The PR filter checkout cannot fetch missing blobs after checkout drops its credentials.
+printf '\n' >> tests/qit/build.cjs
+git -c user.name=Test -c user.email=test@example.test commit -qm Edit -- tests/qit/build.cjs
+git config uploadpack.allowFilter true
+git clone -q --depth=2 --filter=blob:none --sparse "file://$fixture" sparse
+(
+    cd sparse
+    git sparse-checkout set .github
+    git rev-list --objects --missing=print HEAD | grep -Fxq "?$(git rev-parse HEAD^:tests/qit/build.cjs)"
+    GIT_NO_LAZY_FETCH=1 GITHUB_OUTPUT=selection bash "$tools/qit-prepare.sh" changed
+    grep -qx 'changed=true' selection
+)
+
 # The PR check needs neither registry credentials nor live stores. This fixture omits run.sh.
 expect_failure 'Invalid or missing QIT phase script: ./run.sh' bash "$tools/qit-prepare.sh" check
 expect_failure 'needs relative paths' env OMIT_BLOB=true bash "$tools/qit-prepare.sh" check

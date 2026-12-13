@@ -2,6 +2,9 @@ name: Check production ZIP PHP compatibility
 description: Scan the packaged plugin with PHPCompatibility before publishing its artifact.
 
 inputs:
+  retry-downloads:
+    description: Prefetch the scanner’s locked Composer dependencies.
+    default: 'false'
   archive:
     description: Path to the production ZIP.
     required: true
@@ -24,6 +27,11 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Download PHPCompatibility dependencies
+      if: inputs.retry-downloads == 'true'
+      uses: $/actions/download-composer-dependencies
+      with:
+        directory: ${{ inputs.ruleset != '' && 'tools/php-quality' || github.action_path }}
     - name: Scan packaged PHP
       shell: bash
       env:

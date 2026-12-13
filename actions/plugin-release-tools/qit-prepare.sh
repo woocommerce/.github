@@ -123,7 +123,7 @@ test_archive() {
         echo "::notice::No WooCommerce release candidate is available, so QIT runs the tests on the WooCommerce nightly build."
         woo=nightly exit_status=0
         qit run:e2e "$PLUGIN_SLUG" --zip="$CANDIDATE_ZIP" --test-package="$package" \
-            --wp="${QIT_WP_VERSION:-stable}" --woo="$woo" --php=8.4 --no-interaction || exit_status=$?
+            --wp="${QIT_WP_VERSION:-stable}" --woo="$woo" --php=8.4 --no-interaction 2>&1 | tee "$log" || exit_status=$?
     fi
 
     # upload-artifact rejects '.' path segments. The package code could also write to $GITHUB_OUTPUT
@@ -137,6 +137,11 @@ test_archive() {
     fi
     printf 'ctrf=%s\nblob-dir=%s\n' "$ctrf" "$blob" >> "$GITHUB_OUTPUT"
 
+    local ctrf_state=missing blob_state=missing
+    if [[ -s "$ctrf" ]]; then ctrf_state=present; fi
+    if [[ -d "$blob" && -n $(find "$blob" -type f -name '*.zip' -size +0c -print -quit) ]]; then blob_state=present; fi
+    printf 'QIT browser reports: CTRF %s, blob %s.\n' "$ctrf_state" "$blob_state" >> "$GITHUB_STEP_SUMMARY"
+
     expected_status=passed
     if (( exit_status != 0 )); then
         expected_status=failed
@@ -146,7 +151,9 @@ test_archive() {
             .results.summary | .passed + .failed > 0 and
             (if $exit == 0 then .failed == 0 else .failed > 0 end)
         ' "$ctrf" > /dev/null ||
-        [[ -z $(find "$blob" -type f -name '*.zip' -size +0c -print -quit) ]]; then
+        [[ $blob_state == missing ]]; then
+        # The CLI can include signed URLs and response bodies. Keep only the response code.
+        grep -Eo 'Download failed: HTTP [0-9]{3}' "$log" | tail -1 >> "$GITHUB_STEP_SUMMARY" || true
         echo "::error::QIT must run browser tests and generate both reports." >&2
         exit 1
     fi

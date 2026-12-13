@@ -10,6 +10,8 @@ on:
       - actions/capture-qit-runtime/**
       - actions/check-changelog/**
       - actions/check-version/**
+      - actions/check-zip-php-compatibility/**
+      - actions/download-composer-dependencies/**
       - actions/local-ci-receipts/**
       - actions/notify-slack/**
       - actions/plugin-release-tools/**
@@ -20,6 +22,7 @@ on:
       - actions/setup-qit-package-cli/**
       - tests/local-ci-receipts.cjs
       - tests/qit-package-release.sh
+      - tests/cron-failures.sh
       - tests/pr-validation.sh
       - tests/pr-paths.sh
       - tests/qit-runtime-versions.py
@@ -93,6 +96,8 @@ jobs:
         run: test "$RECEIPTS" = '{}'
       - name: Test QIT version reporting
         run: python3 tests/qit-runtime-versions.py
+      - name: Test Cron downloads and QIT diagnostics
+        run: bash tests/cron-failures.sh
       - name: Set up PHP ZIP extraction for QIT package tests
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:

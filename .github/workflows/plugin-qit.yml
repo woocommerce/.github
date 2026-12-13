@@ -232,11 +232,15 @@ jobs:
           path: ${{ steps.qit.outputs.results-file }}
 
       - name: Summarize QIT results
-        if: ${{ !cancelled() && steps.qit.outputs.results-file != '' }}
+        if: ${{ !cancelled() && (steps.qit.outcome == 'success' || steps.qit.outcome == 'failure') }}
         env:
           QIT_RESULTS_FILE: ${{ steps.qit.outputs.results-file }}
           QIT_ARTIFACT_URL: ${{ steps.upload-results.outputs.artifact-url }}
         run: |
+          if [[ ! -s "$QIT_RESULTS_FILE" ]] || ! jq -e '.test_runs | type == "array" and length > 0' "$QIT_RESULTS_FILE" > /dev/null; then
+            echo "No QIT report. Check the step log for setup errors, then check QIT for existing runs before resubmitting." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           {
             echo '| QIT check | Result | ID | WordPress | WooCommerce | PHP | Details |'
             echo '| --- | --- | --- | --- | --- | --- | --- |'
@@ -256,8 +260,12 @@ jobs:
                     ([.method, .route] | map(. // empty) | join(" ")) + " › " +
                     ($finding.error_message // ("HTTP " + ($finding.response_status | tostring))))
                 ] | map(select(. != "") | cell) | if length > 0 then join("<br>") else "-" end;
+              def outcome:
+                if .status == "failed" and (.test_run_id | not) then "registration unconfirmed"
+                elif (.test_summary // "" | contains("has no result from QIT test run")) then "result unavailable"
+                else .status end;
               .test_runs[] | . as $run |
-              [.test_type, .status, .test_run_id, .wordpress_version, .woocommerce_version, .php_version] |
+              [.test_type, outcome, .test_run_id, .wordpress_version, .woocommerce_version, .php_version] |
               map(cell) + [($run | details)] |
               "| " + join(" | ") + " |"' "$QIT_RESULTS_FILE"
             if [[ -n "$QIT_ARTIFACT_URL" ]]; then
@@ -275,7 +283,9 @@ jobs:
 
           - name: Install QIT via composer
             shell: bash
-            run: composer require 'woocommerce/qit-cli:1.3.3'
+            run: |
+              composer require 'woocommerce/qit-cli:1.3.3'
+              echo "QIT_HOME=$RUNNER_TEMP/qit" >> "$GITHUB_ENV"
 
           - name: Add Partner and Prepare Environment
             id: prepare-environment
@@ -359,6 +369,7 @@ jobs:
                 -n \
                 > ${{ github.workspace }}/qit-results/qit-activation-results.txt
               echo "exitcode=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+              if [[ -f "$QIT_HOME/last-run.json" ]]; then mv "$QIT_HOME/last-run.json" "$QIT_HOME/activation.json"; fi
 
           - name: Record activation runtime
             if: ${{ !cancelled() && inputs.record-runtime-versions && steps.run-activation-test.outputs.exitcode != '' }}
@@ -553,6 +564,7 @@ jobs:
                 -n \
                 > ${{ github.workspace }}/qit-results/qit-woo-api-results.txt
               echo "exitcode=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+              if [[ -f "$QIT_HOME/last-run.json" ]]; then mv "$QIT_HOME/last-run.json" "$QIT_HOME/woo-api.json"; fi
 
           - name: Record Woo API runtime
             if: ${{ !cancelled() && inputs.record-runtime-versions && steps.run-woo-api-tests.outputs.exitcode != '' }}
@@ -590,6 +602,7 @@ jobs:
                 -n \
                 > ${{ github.workspace }}/qit-results/qit-woo-e2e-results.txt
               echo "exitcode=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+              if [[ -f "$QIT_HOME/last-run.json" ]]; then mv "$QIT_HOME/last-run.json" "$QIT_HOME/woo-e2e.json"; fi
               # A WooCommerce version without its own core E2E package (e.g. a beta) runs a
               # mismatched package, so its result says nothing about the extension; flag it.
               if grep -q 'No test package covers WooCommerce' ${{ github.workspace }}/qit-results/qit-woo-e2e-results.txt; then
@@ -624,6 +637,7 @@ jobs:
                 -n \
                 > ${{ github.workspace }}/qit-results/qit-woo-e2e-stable-results.txt
               echo "exitcode=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+              if [[ -f "$QIT_HOME/last-run.json" ]]; then mv "$QIT_HOME/last-run.json" "$QIT_HOME/woo-e2e-stable.json"; fi
 
           - name: Record Woo E2E stable retry runtime
             if: ${{ !cancelled() && inputs.record-runtime-versions && steps.run-woo-e2e-stable-tests.outputs.exitcode != '' }}
@@ -682,7 +696,10 @@ jobs:
               for f in qit-*-results.txt; do
                 check=${f#qit-}
                 check=${check%-results.txt}
-                id=$(grep -m1 -oE 'Test ID: [0-9]+|qit_results=[0-9]+' "$f" | grep -oE '[0-9]+$' | head -n1) || continue
+                # Local runs save the report in last-run.json even when stdout hides the URL.
+                # Keep the CLI's text output for runtime capture and the no-package fallback.
+                id=$(jq -er '.remote_report | capture("[?&]qit_results=(?<id>[0-9]+)").id' "$QIT_HOME/$check.json" 2>/dev/null) ||
+                  id=$(grep -m1 -oE 'Test ID: [0-9]+|Test run created with ID: [0-9]+|qit_results=[0-9]+' "$f" | grep -oE '[0-9]+$' | head -n1) || continue
                 # `qit get` exits nonzero for a failed run but still prints its record.
                 record=$("$GITHUB_WORKSPACE/vendor/bin/qit" get "$id" --json -n) || true
                 if [ "$PUBLIC_REPO" = 'true' ]; then
@@ -731,6 +748,12 @@ jobs:
               inputs = json.loads(os.environ['QIT_INPUTS'])
               steps = json.loads(os.environ['QIT_STEPS'])
               results_dir = os.path.join(os.environ['GITHUB_WORKSPACE'], 'qit-results')
+
+              def registration_hint(name):
+                  if os.path.isfile(os.path.join(results_dir, name + '.record.json')):
+                      return ''
+                  return ' — no QIT record. Verify registration before resubmitting.'
+
               # Exit 3 is also used for warnings with findings. Only the saved record can waive it.
               fuzz_not_applicable = False
               if steps.get('run-api-fuzz-test', {}).get('outputs', {}).get('exitcode') == '3':
@@ -780,6 +803,8 @@ jobs:
                               result = 'passed on stable WooCommerce; requested version not verified (no matching test package)'
                           else:
                               result = 'failed on stable WooCommerce (exit ' + (stable or 'none') + '); requested version not verified (no matching test package)'
+                              if stable:
+                                  result += registration_hint('woo-e2e-stable')
                               failed = True
                       elif code == '0':
                           result = 'submitted' if async_managed and check not in synchronous else 'passed'
@@ -787,6 +812,8 @@ jobs:
                           result = 'skipped (not applicable)'
                       else:
                           result = 'failed (exit ' + code + ')'
+                          name = 'php-compatibility' if check == 'phpcompatibility' else check
+                          result += registration_hint(name)
                           failed = True
                       summary.write('| ' + check + ' | ' + result + ' |\n')
                   records = sorted(glob.glob(os.path.join(results_dir, '*.record.json')))

@@ -12,6 +12,10 @@ on:
       artifact-name:
         type: string
         default: acceptance-test-zip
+      retry-downloads:
+        description: Prefetch locked Composer downloads for Cron CI and QIT.
+        type: boolean
+        default: false
       checkout-ref:
         type: string
       # Also upload the QIT scan copy without config.woo.qit.derivativeExclude (artifact `qit-derivative`).
@@ -77,6 +81,10 @@ jobs:
         with:
           php-version: ${{ fromJSON(steps.config.outputs.json).zip.php != 'system' && fromJSON(steps.config.outputs.json).zip.php || '' }}
 
+      - name: Download PHP dependencies
+        if: inputs.retry-downloads
+        uses: $/actions/download-composer-dependencies
+
       - name: Install PHP dependencies
         run: composer install --prefer-dist --no-interaction --no-progress
 
@@ -125,6 +133,7 @@ jobs:
           archive: ${{ steps.identity.outputs.archive }}
           plugin-root: ${{ fromJSON(steps.config.outputs.json).zip.root }}
           main-file: ${{ fromJSON(steps.config.outputs.json).mainFile }}
+          retry-downloads: ${{ inputs.retry-downloads }}
           test-version: ${{ fromJSON(steps.config.outputs.json).zip.phpCompatibility.testVersion }}
           ruleset: ${{ fromJSON(steps.config.outputs.json).zip.phpCompatibility.ruleset }}
           ignore: ${{ fromJSON(steps.config.outputs.json).zip.phpCompatibility.ignore }}

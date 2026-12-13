@@ -37,7 +37,13 @@ set -eu
 [[ "$*" == *--download-only* && "$*" == *--no-scripts* && "$*" == *--no-plugins* ]] || exit 2
 echo download >> calls
 if [[ $HTTP == once && $(wc -l < calls) -gt 1 ]]; then exit 0; fi
+if [[ $HTTP == mixed ]]; then
+    echo "Failed to download vendor/private from dist: The URL could not be accessed (HTTP 403)" >&2
+    HTTP=504
+fi
 echo "The file could not be downloaded (HTTP/2 ${HTTP/once/504} )" >&2
+# Composer can repeat the exception wrapped across lines for long URLs.
+if [[ $HTTP == 504 ]]; then printf 'could not be downlo\naded (HTTP/2 504 )\n' >&2; fi
 exit 100
 MOCK
 cat > ./sleep <<'MOCK'
@@ -49,16 +55,16 @@ export PATH="$fixture:$PATH" RUNNER_TEMP="$fixture"
 touch composer.lock
 download="$root/actions/download-composer-dependencies/download.sh"
 HTTP=once bash "$download"
-[[ $(wc -l < calls) -eq 2 && $(cat sleeps) == 2 ]]
-for http in 504 403; do
+[[ $(wc -l < calls) -eq 2 && $(cat sleeps) == 2 ]] || exit 1
+for http in 504 403 mixed; do
     : > calls
     : > sleeps
     status=0
     HTTP=$http bash "$download" || status=$?
-    [[ $status == 100 ]]
+    [[ $status == 100 ]] || exit 1
     if [[ $http == 504 ]]; then
-        [[ $(wc -l < calls) -eq 3 && $(cat sleeps) == $'2\n4' ]]
+        [[ $(wc -l < calls) -eq 3 && $(cat sleeps) == $'2\n4' ]] || exit 1
     else
-        [[ $(wc -l < calls) -eq 1 && ! -s sleeps ]]
+        [[ $(wc -l < calls) -eq 1 && ! -s sleeps ]] || exit 1
     fi
 done

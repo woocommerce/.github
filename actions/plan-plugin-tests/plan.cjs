@@ -26,7 +26,8 @@ function plan( config, request, broker ) {
 	if ( unit && enabled.integration ) jobs.push( 'integration-tests' );
 	if ( ! rc && enabled.e2e && ( suite === 'All' || suite === 'E2E Tests' ) ) jobs.push( 'e2e-tests' );
 	if ( enabled.pluginCheck && ( suite === 'All' || suite === 'Plugin Check' ) ) jobs.push( 'plugin-check' );
-	if ( ! jobs.length && suite !== 'All' && suite !== 'None' ) {
+	const extensionTests = jobs.length > 0;
+	if ( ! extensionTests && suite !== 'All' && suite !== 'None' ) {
 		if ( rc && ( suite === 'Unit Tests' || suite === 'E2E Tests' ) ) {
 			throw new Error( 'Unit and E2E tests cannot run on RC versions. For Extension Tests, choose All, Plugin Check (if supported), or None with QIT enabled.' );
 		}
@@ -45,6 +46,7 @@ function plan( config, request, broker ) {
 		for ( const check of selected ) qit[ check ] = 'true';
 		jobs.push( 'qit-tests' );
 	}
+	// Core’s RC dispatch must also fail if neither Plugin Check nor QIT can run.
 	if ( ! jobs.length ) throw new Error( 'No tests selected. Choose extension or QIT tests.' );
 	if ( jobs.some( ( job ) => [ 'e2e-tests', 'plugin-check', 'qit-tests' ].includes( job ) ) ) {
 		jobs.push( 'build_project' );
@@ -58,7 +60,7 @@ function plan( config, request, broker ) {
 
 	// Any nonempty PHP input drops defaultOnly legs in the matrix reader, even if ignored.
 	const php = config.phpunit.phpInput === 'replace' ? request[ 'php-version' ] : '';
-	return { jobs, qit, php, skippedQIT, skippedForRC: rc && suite === 'All' };
+	return { jobs, qit, php, extensionTests, skippedQIT, skippedForRC: rc && suite === 'All' };
 }
 
 module.exports = plan;

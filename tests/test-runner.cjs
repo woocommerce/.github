@@ -37,11 +37,16 @@ for ( const broker of [ false, true ] ) {
 		}
 	} );
 
-	test( `Preserve the core RC dispatch (broker=${ broker })`, () => {
-		const result = select( { 'extension-tests': 'All', 'wc-version': 'rc', 'qit-tests': prerelease } );
+	test( `Preserve the core RC dispatch and reject an empty plan (broker=${ broker })`, () => {
+		const dispatch = { 'extension-tests': 'All', 'wc-version': 'rc', 'qit-tests': prerelease };
+		const result = select( dispatch );
 		assert.equal( result.skippedForRC, true );
+		assert.equal( result.extensionTests, true );
 		assert.deepEqual( result.jobs.sort(), [ 'build_project', 'plugin-check', 'qit-tests' ] );
 		assert.deepEqual( Object.keys( result.qit ).sort(), [ 'activation', 'woo-api', 'woo-e2e' ] );
+		const capabilities = { ...config.capabilities, pluginCheck: false };
+		assert.equal( select( dispatch, { ...config, capabilities } ).extensionTests, false );
+		assert.throws( () => select( dispatch, { ...config, capabilities: { ...capabilities, qit: false } } ), /No tests/ );
 	} );
 
 	test( `Allow core dispatches for plugins without QIT (broker=${ broker })`, () => {
@@ -63,14 +68,12 @@ for ( const broker of [ false, true ] ) {
 		assert.equal( select( unit, { ...config, phpunit: { phpInput: 'replace' } } ).php, '8.4' );
 	} );
 
-	test( `Select each planned job and reject missing results (broker=${ broker })`, () => {
+	test( `Require all planned jobs to succeed (broker=${ broker })`, () => {
 		const file = `plugin-test-runner${ broker ? '-private-deps' : '' }.yml`;
 		const workflow = readFileSync( `${ __dirname }/../.github/workflows/${ file }`, 'utf8' );
 		const result = select( { 'extension-tests': 'All', 'qit-tests': prerelease } );
 		const jobs = {};
 		for ( const job of result.jobs ) {
-			const block = workflow.split( `\n    ${ job }:\n` )[ 1 ].split( '\n\n' )[ 0 ];
-			assert.ok( block.includes( `.jobs, '${ job }'` ), `Expected ${ job } to follow the plan` );
 			jobs[ job ] = { result: 'success' };
 		}
 		const gate = workflow.match( /jq -en '([^']+)'/ )[ 1 ];

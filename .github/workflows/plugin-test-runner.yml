@@ -200,8 +200,6 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions: {}
-        env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         steps:
           - name: Require each planned result
             env:
@@ -212,10 +210,16 @@ jobs:
                 ($jobs | length > 0) and all($jobs[] as $job | .[$job].result; . == "success")' ||
                 { echo "::error::A selected Test Runner job did not pass."; exit 1; }
           - uses: $/actions/notify-slack
+            env:
+              SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: success
-                message: "Test Runner Workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}> ${{ needs.qit-tests.outputs.submitted == 'true' && 'submitted QIT tests for asynchronous processing' || 'passed' }}."
+                message: >-
+                  Test Runner Workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}>
+                  ${{ needs.qit-tests.outputs.submitted != 'true' && 'passed' ||
+                      fromJSON(needs.config.outputs.plan).extensionTests && 'passed extension tests and submitted QIT tests for asynchronous processing' ||
+                      'submitted QIT tests for asynchronous processing' }}.
 
     handle-cancelled:
         if: cancelled()

@@ -56,6 +56,11 @@ on:
         type: string
         default: ''
 
+      # Release CI deletes its private dependency cache after each attempt.
+      require-current-attempt-cache:
+        type: boolean
+        default: false
+
 permissions:
   contents: read
   actions: read
@@ -96,6 +101,19 @@ jobs:
       TEST_MODE: ${{ matrix.test_mode }}
 
     steps:
+
+      - name: Check release cache attempt
+        if: >-
+          ${{ inputs.require-current-attempt-cache && env.RUN_INTEGRATION_TESTS == '1' &&
+            fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins }}
+        shell: bash
+        env:
+          CACHE_KEY: ${{ inputs.private-dependencies-cache-key }}
+        run: |
+          if [[ "$CACHE_KEY" != "private-dependencies-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::Private dependencies are unavailable for this attempt. Start a new Publish release run from trunk."
+            exit 1
+          fi
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

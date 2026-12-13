@@ -9,6 +9,10 @@ name: Build and Upload zip
 on:
   workflow_call:
     inputs:
+      pr-candidate:
+        description: JSON outputs of a successful plugin-build-zip job in this PR run. Empty builds the ZIP here.
+        type: string
+        default: ''
       artifact-name:
         type: string
         default: acceptance-test-zip
@@ -26,23 +30,48 @@ on:
     outputs:
       artifact-id:
         description: Production ZIP artifact ID
-        value: ${{ jobs.build_project.outputs.artifact-id }}
+        value: ${{ jobs.build_project.outputs.artifact-id || jobs.verify.outputs.artifact-id }}
       source-sha:
         description: Production ZIP source commit
-        value: ${{ jobs.build_project.outputs.source-sha }}
+        value: ${{ jobs.build_project.outputs.source-sha || jobs.verify.outputs.source-sha }}
       sha256:
         description: SHA-256 of the production ZIP
-        value: ${{ jobs.build_project.outputs.sha256 }}
+        value: ${{ jobs.build_project.outputs.sha256 || jobs.verify.outputs.sha256 }}
       slug:
         description: Plugin slug from package.json, also the ZIP base name
-        value: ${{ jobs.build_project.outputs.slug }}
+        value: ${{ jobs.build_project.outputs.slug || jobs.verify.outputs.slug }}
 
 permissions:
   contents: read
 
 jobs:
+  # Same-run artifact downloads are scoped to this repository and run. Recheck the
+  # recorded merge commit and ZIP digest before forwarding the identity to CI.
+  verify:
+    name: Verify the shared PR package
+    if: inputs.pr-candidate != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      artifact-id: ${{ fromJSON(inputs.pr-candidate).artifact-id }}
+      source-sha: ${{ fromJSON(inputs.pr-candidate).source-sha }}
+      sha256: ${{ fromJSON(inputs.pr-candidate).sha256 }}
+      slug: ${{ fromJSON(inputs.pr-candidate).slug }}
+    steps:
+      - name: Require a PR build
+        if: github.event_name != 'pull_request' || inputs.checkout-ref != '' || inputs.qit-derivative
+        run: exit 1
+      - uses: $/actions/verify-candidate-zip
+        with:
+          artifact-id: ${{ fromJSON(inputs.pr-candidate).artifact-id }}
+          source-sha: ${{ fromJSON(inputs.pr-candidate).source-sha }}
+          expected-source-sha: ${{ github.sha }}
+          sha256: ${{ fromJSON(inputs.pr-candidate).sha256 }}
+          zip-name: ${{ fromJSON(inputs.pr-candidate).slug }}.zip
+
   build_project:
     name: Build and upload
+    if: inputs.pr-candidate == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:

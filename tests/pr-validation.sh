@@ -90,6 +90,27 @@ PATH="$fixture/fake-bin:$PATH" bash -e get-download-expiry.sh
 grep -qFx '3' "$GH_CALLS"
 grep -qFx 'date=2026-12-31' "$GITHUB_OUTPUT"
 
+# Only a newer PR head supersedes the comment, even if the merge commit has changed.
+awk '
+    /^      - name: Find and update the preview comment$/ { step = 1; next }
+    step && /^        run: \|$/ { run = 1; next }
+    run && /^          / { print substr($0, 11) }
+' "$shared_root/.github/workflows/plugin-test-the-build.yml" > post-preview.sh
+cat > fake-bin/gh <<'BASH'
+#!/usr/bin/env bash
+case "$*" in
+    *"--jq .head.sha") echo current ;;
+    *"--method POST"*) touch "$RUNNER_TEMP/posted" ;;
+    *"--paginate"*) ;;
+    *) exit 1 ;;
+esac
+BASH
+for head in older current; do
+    PATH="$fixture/fake-bin:$PATH" PR_NUMBER=1 COMMENT=YQ== RUNNER_TEMP="$fixture" PR_HEAD_SHA="$head" GITHUB_SHA=merge bash -e post-preview.sh
+    [[ "$head" == current ]] || test ! -f posted
+done
+test -f posted
+
 printf '<?php\n/** @version x.x.x */\nfinal class Updated {}\n' > 'Updated class.php'
 printf '<?php\nenum Missing {}\n' > 'Missing version.php'
 GITHUB_ACTIONS=false bash "$version_check" 'Updated class.php'

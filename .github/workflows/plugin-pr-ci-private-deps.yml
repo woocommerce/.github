@@ -90,7 +90,7 @@ jobs:
       runs-on: ubuntu-latest
       timeout-minutes: 5
       outputs:
-        json: ${{ steps.config.outputs.json }}
+        json: ${{ steps.pr-config.outputs.json }}
         WC_VERSION: ${{ steps.extract-commit-values.outputs.WC_VERSION }}
         WP_VERSION: ${{ steps.extract-commit-values.outputs.WP_VERSION }}
         PHP_VERSION: ${{ steps.extract-commit-values.outputs.PHP_VERSION }}
@@ -98,6 +98,16 @@ jobs:
         - name: Read config.woo
           id: config
           uses: $/actions/read-plugin-config
+
+        # Only an explicitly cron-only suite opts out. An empty matrix must still fail planning.
+        - name: Select PHP integrations for PRs
+          id: pr-config
+          env:
+            CONFIG: ${{ steps.config.outputs.json }}
+          run: |
+            jq -r 'if (.integration.legs | length > 0 and all(.scheduledOnly == true))
+              then .capabilities.integration = false else . end |
+              "json=\(tojson)"' <<< "$CONFIG" >> "$GITHUB_OUTPUT"
 
         # Empty values keep each suite's default versions.
         - name: Read test versions from the PR head commit

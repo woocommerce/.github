@@ -17,6 +17,10 @@ name: Run QIT
 
 on:
   workflow_call:
+    outputs:
+      submitted:
+        description: At least one managed test was queued without waiting for its result.
+        value: ${{ jobs.qit-tests.outputs.submitted }}
     secrets:
       ORG_PARTNER_USER:
         required: true
@@ -276,6 +280,8 @@ jobs:
   qit-tests:
         if: ${{ !inputs.use-qit-action || !inputs.wait || inputs.options != '' }}
         name: Run QIT Tests
+        outputs:
+          submitted: ${{ steps.summary.outputs.submitted }}
         runs-on: ubuntu-latest
         # The API fuzz campaign alone can take up to 45 minutes.
         timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -717,6 +723,7 @@ jobs:
                 path: ${{ github.workspace }}/qit-results/
 
           - name: Summarize QIT results
+            id: summary
             if: ${{ always() }}
             env:
               QIT_INPUTS: ${{ toJSON(inputs) }}
@@ -808,6 +815,9 @@ jobs:
                               failed = True
                       elif code == '0':
                           result = 'submitted' if async_managed and check not in synchronous else 'passed'
+                          if result == 'submitted':
+                              with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                                  print('submitted=true', file=output)
                       elif check == 'api-fuzz' and code == '3' and fuzz_not_applicable:
                           result = 'skipped (not applicable)'
                       else:

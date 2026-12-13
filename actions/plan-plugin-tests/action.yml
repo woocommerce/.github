@@ -1,0 +1,26 @@
+name: Plan plugin tests
+description: Validate a manual dispatch and select the jobs required to pass.
+inputs:
+  config:
+    description: Normalized config.woo
+    required: true
+  request:
+    description: Test Runner inputs
+    required: true
+  broker:
+    description: Use the private dependencies workflow
+    default: 'false'
+outputs:
+  plan:
+    description: Required jobs, QIT flags and effective PHPUnit override
+    value: ${{ steps.select.outputs.plan }}
+runs:
+  using: composite
+  steps:
+    - id: select
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        REQUEST: ${{ inputs.request }}
+        BROKER: ${{ inputs.broker }}
+      run: node "$GITHUB_ACTION_PATH/plan.cjs"

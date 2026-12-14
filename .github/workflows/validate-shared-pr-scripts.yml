@@ -200,10 +200,18 @@ jobs:
           cd matrix
           printf '%s\n' '{"scripts":{"test:php":["@test:php:unit","@test:php:isolated"],"test:php:unit":"phpunit"}}' > composer.json
           matrix=$(bash "$CONFIG_READER" --phpunit-matrix)
-          jq -e 'length == 1 and .[0].php == "7.4" and .[0].wp == "6.8" and .[0].wc == "10.4.0" and .[0].script == "test:php:unit"' <<< "$matrix"
+          jq -e '
+            length == 1 and .[0].php == "7.4" and .[0].wp == "6.8" and .[0].wc == "10.4.0" and
+            .[0].script == "test:php:unit" and .[0].label == "PHP 7.4 / WP 6.8 / WC 10.4.0"' <<< "$matrix"
           printf '%s\n' '{"scripts":{"test:php":"phpunit","test:php:unit":"@test:php"}}' > composer.json
           matrix=$(SCHEDULED=true bash "$CONFIG_READER" --phpunit-matrix)
-          jq -e 'length == 3 and .[0].script == "test:php" and .[1].script == "test:php" and .[1].coverage and .[2].script == "test:php:custom"' <<< "$matrix"
+          jq -e '
+            map(.script) == ["test:php", "test:php", "test:php:custom"] and .[1].coverage and
+            map(.label) == [
+              "PHP 7.4 / WP 6.8 / WC 10.4.0",
+              "PHP 8.5 / WP latest / WC latest",
+              "PHP 8.4 / WP latest / WC latest / test:php:custom"
+            ]' <<< "$matrix"
           matrix=$(SUITE=integration PREVIOUS_WP=6.9 REQUESTED_WC=11.2.0 REQUESTED_PHP=8.3 bash "$CONFIG_READER" --phpunit-matrix)
           jq -e 'length == 1 and .[0].php == "8.3" and .[0].wp == "6.9" and .[0].wc == "11.2.0" and .[0].script == "test:php:integration" and .[0].pluginVersions["example-addon"] == "2.3.4"' <<< "$matrix"
 

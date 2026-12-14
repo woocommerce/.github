@@ -59,6 +59,8 @@ To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLA
 
 Set capabilities, versions, packaging options, and release product IDs in `package.json` under `config.woo`. The [configuration action](actions/read-plugin-config/action.yml) validates those settings with the WooCommerce reader and schema from one reviewed commit. The reader runs with Bash and jq before plugin dependency installation. Repository-specific setup belongs in the documented `bin/hooks/` scripts and package commands. These run in the checkout that supplies the candidate code.
 
+For a single WordPress and WooCommerce suite, set `"test:php:unit": "@test:php"` in Composer's `scripts`. Both PHPUnit workflows then select `test:php` by default. Keep the alias while older workflow pins or local readers still call `test:php:unit`. Without it the default remains `test:php:unit`. Set a leg's `script` explicitly for other suites. PHP lint runs `test:php:isolated` separately when enabled.
+
 For a database-free PHPUnit leg in `plugin-phpunit.yml` or `plugin-phpunit-private-deps.yml`, add `"provision": "hook", "env": { "WOO_PHPUNIT_COMPOSER_ONLY": "1" }` to the leg. This skips Node.js, WP-CLI, MySQL and `bin/hooks/php-tests-provision.sh`. The flag has no effect on a default `install` leg.
 
 PR CI reads configuration from the merge commit and version overrides from the PR head subject. A reusable job can accept the PR's configuration for that event commit. A job that checks out a different ref reads configuration from that ref. Pass artifact IDs, source SHAs, and checksums from build jobs to consumers so they verify the right ZIP.

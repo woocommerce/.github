@@ -46,8 +46,8 @@ runs:
       shell: bash
       run: |
         directory=$(mktemp -d "$RUNNER_TEMP/woo-config.XXXXXX")
-        # Fetch both files from the same reviewed WooCommerce trunk commit.
-        base_url=https://raw.githubusercontent.com/woocommerce/woocommerce/5d6ecd70aaacefcdbd476cc183ab229a446f2f64/packages/js/extension-tooling/bin
+        # Fetch both files from the same reviewed WooCommerce commit.
+        base_url=https://raw.githubusercontent.com/woocommerce/woocommerce/697ee6a903fa76a621aa0f4104217f7609b4719a/packages/js/extension-tooling/bin
         for file in woo-config.sh woo-config.schema.json; do
           curl --fail --silent --show-error --proto '=https' \
             --connect-timeout 10 --max-time 30 --retry 3 \

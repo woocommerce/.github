@@ -188,10 +188,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.setup.outputs.composer-cache-dir }}
-          key: ${{ runner.os }}-composer-wc-${{ matrix.wc }}-
+          key: ${{ runner.os }}-wc-composer-${{ matrix.wc }}-
           restore-keys: |
-            ${{ runner.os }}-composer-wc-${{ matrix.wc }}-
-            ${{ runner.os }}-composer-wc-
+            ${{ runner.os }}-wc-composer-${{ matrix.wc }}-
+            ${{ runner.os }}-wc-composer-
 
       # bin/install.sh installs WordPress to /tmp/wordpress, its test library to
       # /tmp/wordpress-tests-lib and WooCommerce (the exact requested tag) to /tmp/woocommerce.
@@ -212,7 +212,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.setup.outputs.composer-cache-dir }}
-          key: ${{ runner.os }}-composer-wc-${{ matrix.wc }}-${{ steps.wc-composer-lock.outputs.hash }}
+          key: ${{ runner.os }}-wc-composer-${{ matrix.wc }}-${{ steps.wc-composer-lock.outputs.hash }}
 
       # The workflow owns the frozen install so setup-node always has a pnpm store to save.
       - name: Install Node dependencies

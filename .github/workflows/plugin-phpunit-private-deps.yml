@@ -150,6 +150,7 @@ jobs:
 
       # Site hooks may build assets or start wp-env.
       - name: Set up PHP, the Composer cache and Node.js
+        id: setup
         uses: $/actions/setup-plugin-env
         with:
           node: ${{ matrix.provision == 'hook' && fromJSON(needs.config.outputs.json).capabilities.js }}
@@ -179,11 +180,39 @@ jobs:
           composer install --prefer-dist --no-progress --no-ansi --no-interaction --optimize-autoloader --ignore-platform-reqs
           echo "${PWD}/vendor/bin" >> "$GITHUB_PATH"
 
+      # The plugin's Composer cache key is hashed before bin/install.sh clones WooCommerce, so
+      # WooCommerce's dependencies get their own cache, keyed by its composer.lock.
+      - name: Restore WooCommerce Composer downloads
+        id: wc-composer-cache
+        if: matrix.provision == 'install' && inputs.checkout-ref == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.composer-cache-dir }}
+          key: ${{ runner.os }}-composer-wc-${{ matrix.wc }}-
+          restore-keys: |
+            ${{ runner.os }}-composer-wc-${{ matrix.wc }}-
+            ${{ runner.os }}-composer-wc-
+
       # bin/install.sh installs WordPress to /tmp/wordpress, its test library to
       # /tmp/wordpress-tests-lib and WooCommerce (the exact requested tag) to /tmp/woocommerce.
       - name: Install WordPress and WooCommerce
         if: matrix.provision == 'install'
         run: bash ./bin/install.sh wordpress_test root root 127.0.0.1 "$WP_VERSION" "$WC_VERSION"
+
+      - name: Hash the WooCommerce composer.lock
+        id: wc-composer-lock
+        if: steps.wc-composer-cache.outcome == 'success' && github.event_name != 'pull_request'
+        run: |
+          lock="$WC_CORE_DIR/composer.lock"
+          [[ -f "$lock" ]] || { echo "::warning::$lock not found, so WooCommerce's Composer downloads are not saved."; exit 0; }
+          echo "hash=$(sha256sum "$lock" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Save WooCommerce Composer downloads
+        if: steps.wc-composer-lock.outputs.hash != '' && !endsWith(steps.wc-composer-cache.outputs.cache-matched-key, steps.wc-composer-lock.outputs.hash)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.composer-cache-dir }}
+          key: ${{ runner.os }}-composer-wc-${{ matrix.wc }}-${{ steps.wc-composer-lock.outputs.hash }}
 
       # The workflow owns the frozen install so setup-node always has a pnpm store to save.
       - name: Install Node dependencies

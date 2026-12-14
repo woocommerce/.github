@@ -46,6 +46,11 @@ inputs:
     required: false
     default: 'false'
 
+outputs:
+  composer-cache-dir:
+    description: Composer's download cache directory. Set only when composer-cache is on.
+    value: ${{ steps.composer-cache.outputs.dir }}
+
 runs:
   using: composite
   steps:

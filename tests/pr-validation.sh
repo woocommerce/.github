@@ -47,6 +47,9 @@ expect_failure python3 "$coverage" coverage-php-integration success
 : > coverage/clover.xml
 expect_failure python3 "$coverage" coverage-php-unit success
 PHP_COVERAGE=false python3 "$coverage" coverage-php-unit success
+echo '<?xml version="1.0" encoding="bogus"?><coverage/>' > coverage/clover.xml
+expect_failure python3 "$coverage" coverage-php-unit success
+python3 "$coverage" coverage-php-unit failure
 rm coverage/clover.xml
 if python3 "$coverage" coverage-php-unit success > coverage-summary 2>/dev/null; then
     echo "Missing PHP coverage should fail the job." >&2

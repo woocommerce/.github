@@ -34,7 +34,7 @@ try:
     covered = int(metrics.attrib["coveredstatements"])
     if not 0 <= covered <= statements or (required and statements == 0):
         raise ValueError
-except (OSError, ET.ParseError, KeyError, ValueError):
+except (OSError, ET.ParseError, LookupError, ValueError):
     if not required:
         sys.exit(0)
     message = f"{language} coverage: expected {report} is missing, empty or has invalid metrics."

@@ -132,6 +132,7 @@ test('cleans up an interrupted broker download and removes only completed trunk 
 			'54\tprivate-dependencies-63-1',
 		].join('\n')},
 		'repos/woocommerce/example/actions/runs/60/attempts/1': {stdout: 'completed'},
+		'repos/woocommerce/example/actions/runs/61/attempts/1': {stdout: 'completed'},
 		'repos/woocommerce/example/actions/runs/61/attempts/2': {stdout: 'in_progress'},
 		'repos/woocommerce/example/actions/runs/62/attempts/4': {stderr: 'HTTP 503'},
 		[`delete:${cacheApi}/51`]: {},

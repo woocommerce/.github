@@ -216,7 +216,7 @@ jobs:
       - name: Run QIT tests
         id: qit
         if: steps.config.outputs.config != ''
-        uses: woocommerce/qit-action@8c14c2534716f1a2305d44f779d9158ba04f044f # v2
+        uses: woocommerce/qit-action@8c14c2534716f1a2305d44f779d9158ba04f044f # v2.0.0
         with:
           extension: ${{ inputs.extension }}
           zip: ${{ inputs.extension }}.zip

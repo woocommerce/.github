@@ -5,8 +5,7 @@ on:
     paths:
       - composer.json
       - README.md
-      - .github/workflows/plugin-*.yml
-      - .github/workflows/validate-shared-pr-scripts.yml
+      - .github/workflows/*.yml
       - .github/actionlint.yaml
       - actions/**
       - tests/**

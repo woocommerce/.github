@@ -136,6 +136,12 @@ PRs restore pnpm, Composer, and Playwright caches. Eligible scheduled and trunk 
 
 QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks, which the run summary marks as **submitted** after a successful enqueue. Activation, Woo API, Woo E2E, and API fuzz still report completed results.
 
+## When Dependabot cannot update a plugin dependency
+
+In the affected plugin repository, use the following steps for pnpm and Composer dependencies. For `security_update_not_possible`, compare the affected manifest and version range in the alert with the current default branch's lockfile and any open or merged updates. If the affected version is gone, check the exact manifest path and the latest scan before repeating the update. The [Dependency advisories check](.github/workflows/plugin-audit.yml) reports open high or critical alerts. For a dismissed alert, verify that the recorded reason still applies to the dependency and how the plugin uses it.
+
+If the alert is open and the affected version remains, open the affected manifest's **Recent update jobs** under **Insights → Dependency graph → Dependabot**, when available. Start with `conflicting-dependencies`. A `latest-resolvable-version` below `lowest-non-vulnerable-version` means Dependabot found no resolvable fix. If the log has no usable versions or conflicts, use the patched version from the advisory. From the affected commit, run `pnpm install --frozen-lockfile`, then trace the parent with `pnpm why <package>` or `pnpm -r why <package>` from a workspace root. For Composer, run `composer why-not --locked -t <package> <fixed-version>` in the affected project. Check every installed major version against its own affected range. Update the smallest blocking constraint, refresh the lockfile and test the affected build or suite. Merge the fix to the default branch. After the dependency graph refreshes, confirm that the same alert is **Fixed**.
+
 ## Updating the plugin callers
 
 1. Review the shared diff and record its full commit SHA. Pin reusable workflows and actions to the reviewed SHA in the plugin callers. If a caller already enables local CI receipts, verify its full receipt-free run before updating the pin.

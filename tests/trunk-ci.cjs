@@ -47,6 +47,9 @@ for (const [job, result, extra] of [
 	['js-lint', 'skipped', {capabilities: {js: true}}],
 	['integration-tests', 'skipped', {capabilities: {integration: true}}],
 	['e2e-tests', 'failure', {capabilities: {e2e: true}}],
+	['php-tests', 'skipped', {capabilities: {phpunit: true}}],
+	['plugin-check', 'skipped', {capabilities: {pluginCheck: true}}],
+	['e2e-tests', 'skipped', {capabilities: {e2e: true}}],
 	['deps', 'failure', {broker: true}],
 	['deps-cleanup', 'skipped', {broker: true}],
 ]) {

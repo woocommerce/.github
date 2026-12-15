@@ -186,7 +186,7 @@ jobs:
           plugin-root: example
           main-file: example.php
           test-version: '7.4-8.5'
-      # actionlint 1.7.12 recognizes local actions only under ./actions/.
+      # actionlint 1.7.12 does not parse $/ action paths, so lint them as ./ local actions.
       - name: Resolve same-repository actions for linting
         run: |
           sed -i 's|uses: \$/actions/|uses: ./actions/|g' .github/workflows/*.yml

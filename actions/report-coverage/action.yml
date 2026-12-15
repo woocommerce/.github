@@ -8,6 +8,9 @@ inputs:
   php-coverage:
     description: Whether this PHPUnit leg requested Clover output.
     default: 'false'
+  retention-days:
+    description: Retention for uploaded Clover reports.
+    default: '90'
   test-outcome:
     description: Outcome of the step that runs the test suite.
     required: true
@@ -21,7 +24,7 @@ runs:
       with:
         name: ${{ inputs.artifact }}
         path: coverage/
-        retention-days: 90
+        retention-days: ${{ inputs.retention-days }}
 
     - name: Coverage summary
       if: always()

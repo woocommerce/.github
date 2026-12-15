@@ -206,6 +206,7 @@ jobs:
         with:
           artifact: coverage-php-fixture-${{ github.run_attempt }}
           php-coverage: 'true'
+          retention-days: '1'
           test-outcome: success
       # actionlint 1.7.12 does not parse $/ action paths, so lint them as ./ local actions.
       - name: Resolve same-repository actions for linting

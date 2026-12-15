@@ -172,7 +172,8 @@ jobs:
                   "legs": [
                     { "php": "7.4", "wp": "minimum", "wc": "minimum" },
                     { "php": "8.5", "scheduledOnly": true, "coverage": true },
-                    { "php": "8.4", "scheduledOnly": true, "script": "test:php:custom" }
+                    { "php": "8.4", "scheduledOnly": true, "script": "test:php:custom" },
+                    { "php": "8.3", "scheduledOnly": true, "script": "test:php:unit" }
                   ]
                 },
                 "privatePlugins": [{ "slug": "example-addon", "suites": ["integration"] }],
@@ -206,11 +207,12 @@ jobs:
           printf '%s\n' '{"scripts":{"test:php":"phpunit","test:php:unit":"@test:php"}}' > composer.json
           matrix=$(SCHEDULED=true bash "$CONFIG_READER" --phpunit-matrix)
           jq -e '
-            map(.script) == ["test:php", "test:php", "test:php:custom"] and .[1].coverage and
+            map(.script) == ["test:php", "test:php", "test:php:custom", "test:php:unit"] and .[1].coverage and
             map(.label) == [
               "PHP 7.4 / WP 6.8 / WC 10.4.0",
               "PHP 8.5 / WP latest / WC latest",
-              "PHP 8.4 / WP latest / WC latest / test:php:custom"
+              "PHP 8.4 / WP latest / WC latest / test:php:custom",
+              "PHP 8.3 / WP latest / WC latest"
             ]' <<< "$matrix"
           matrix=$(SUITE=integration PREVIOUS_WP=6.9 REQUESTED_WC=11.2.0 REQUESTED_PHP=8.3 bash "$CONFIG_READER" --phpunit-matrix)
           jq -e 'length == 1 and .[0].php == "8.3" and .[0].wp == "6.9" and .[0].wc == "11.2.0" and .[0].script == "test:php:integration" and .[0].pluginVersions["example-addon"] == "2.3.4"' <<< "$matrix"

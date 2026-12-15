@@ -50,6 +50,17 @@ PHP_COVERAGE=false python3 "$coverage" coverage-php-unit success
 echo '<?xml version="1.0" encoding="bogus"?><coverage/>' > coverage/clover.xml
 expect_failure python3 "$coverage" coverage-php-unit success
 python3 "$coverage" coverage-php-unit failure
+for invalid_metrics in '<metrics statements="4" coveredstatements="9"/>' ''; do
+    printf '<coverage><project>%s</project></coverage>\n' "$invalid_metrics" > coverage/clover.xml
+    if coverage_error=$(python3 "$coverage" coverage-php-unit success 2>&1); then
+        echo "Invalid Clover metrics should fail the job." >&2
+        exit 1
+    fi
+    if [[ $coverage_error != *'::error::PHP coverage:'*'has invalid metrics.' ]]; then
+        printf '%s\n' "$coverage_error" >&2
+        exit 1
+    fi
+done
 rm coverage/clover.xml
 if python3 "$coverage" coverage-php-unit success > coverage-summary 2>/dev/null; then
     echo "Missing PHP coverage should fail the job." >&2

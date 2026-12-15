@@ -221,7 +221,7 @@ jobs:
         if: always()
         uses: $/actions/report-coverage
         with:
-          artifact: coverage-php-${{ inputs.suite }}
+          artifact: coverage-php-${{ inputs.suite }}-${{ strategy.job-index }}
           php-coverage: ${{ matrix.coverage }}
           test-outcome: ${{ steps.tests.outcome }}
 

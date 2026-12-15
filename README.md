@@ -108,7 +108,7 @@ QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks
 
 For `security_update_not_possible`, compare the affected manifest and version range in the alert with the current default branch's lockfile and any open or merged updates. If the affected version is gone, check the exact manifest path and the latest scan before repeating the update. For a dismissed alert, review the dismissal reason separately.
 
-If the alert is open and the affected version remains, compare `latest-resolvable-version` with `lowest-non-vulnerable-version` in the run log. Trace the parent constraint with `pnpm why <package>` or `composer why-not --locked <package> <fixed-version>` in the affected project. Check every installed major version against its own affected range. Update the smallest blocking constraint, refresh the lockfile and test the affected build or suite before confirming the alert has closed.
+If the alert is open and the affected version remains, open the affected manifest's **Recent update jobs** under **Insights → Dependency graph → Dependabot**, when available. Start with `conflicting-dependencies`. A `latest-resolvable-version` below `lowest-non-vulnerable-version` means Dependabot found no resolvable fix. If the log has no usable versions or conflicts, use the patched version from the advisory. Trace the parent constraint with `pnpm why <package>` or `composer why-not --locked <package> <fixed-version>` in the affected project. Check every installed major version against its own affected range. Update the smallest blocking constraint, refresh the lockfile and test the affected build or suite before confirming the alert has closed.
 
 ## Updating the plugin callers
 

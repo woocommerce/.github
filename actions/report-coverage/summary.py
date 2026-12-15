@@ -10,7 +10,12 @@ def expects_coverage(language):
         return os.environ.get("PHP_COVERAGE") == "true"
 
     package = json.loads(Path("package.json").read_text())
-    local_ci = package.get("config", {}).get("wooLocalCi") or {}
+    config = package.get("config", {})
+    if not isinstance(config, dict):
+        sys.exit("::error::package.json config must be an object.")
+    local_ci = config.get("wooLocalCi", {})
+    if not isinstance(local_ci, dict):
+        sys.exit("::error::package.json config.wooLocalCi must be an object.")
     return local_ci.get("jsCoverage") is True
 
 

@@ -68,6 +68,17 @@ echo '{"scripts":{"test:js":"vitest --coverage --coverage.reporter=text"}}' > pa
 python3 "$coverage" coverage-js success
 echo '{"scripts":{"test:js":"vitest"}}' > package.json
 python3 "$coverage" coverage-js success
+for package_json in '{"config":null}' '{"config":{"wooLocalCi":true}}'; do
+    echo "$package_json" > package.json
+    if config_error=$(python3 "$coverage" coverage-js success 2>&1); then
+        echo "Malformed coverage config should fail the job." >&2
+        exit 1
+    fi
+    if [[ $config_error != '::error::package.json config'*' must be an object.' ]]; then
+        printf '%s\n' "$config_error" >&2
+        exit 1
+    fi
+done
 rm package.json
 
 # Run the actual reusable workflow's prepare step against both runner interfaces.

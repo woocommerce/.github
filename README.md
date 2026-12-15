@@ -12,7 +12,6 @@ Plugin repositories keep the event triggers, required checks, and repository set
 | `release-start.yml` | Manual dispatch | `plugin-release-start.yml` |
 | `ci-release-smoke-test.yml` | Release branch push | `plugin-release-smoke-test.yml` |
 | `ci-release.yml` | Manual dispatch | `plugin-release.yml` |
-| `request-external-review.yml` | Pull request target | `plugin-request-external-review.yml` |
 | `test-the-build.yml` | Pull request, including drafts | `plugin-test-the-build.yml` |
 
 `plugin-pr-ci-private-deps.yml` is `plugin-pr-ci.yml` with the integration suite's and E2E's private plugins and PHPStan's private stubs taken from the [private dependencies broker](https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md) instead of `ORG_DOWNLOADS`, through `plugin-phpunit-private-deps.yml`, `plugin-e2e-private-deps.yml` and `plugin-phpstan-private-deps.yml`. To use it:

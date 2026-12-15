@@ -47,6 +47,9 @@ for (const [job, result, extra] of [
 	['js-lint', 'skipped', {capabilities: {js: true}}],
 	['integration-tests', 'skipped', {capabilities: {integration: true}}],
 	['e2e-tests', 'failure', {capabilities: {e2e: true}}],
+	['php-tests', 'skipped', {capabilities: {phpunit: true}}],
+	['plugin-check', 'skipped', {capabilities: {pluginCheck: true}}],
+	['e2e-tests', 'skipped', {capabilities: {e2e: true}}],
 	['deps', 'failure', {broker: true}],
 	['deps-cleanup', 'skipped', {broker: true}],
 ]) {
@@ -68,7 +71,7 @@ for (const result of ['failure', 'success']) {
 	});
 }
 
-for (const json of ['', '{', '{}']) {
+for (const json of ['', '{', '{}', '{"capabilities":[]}', '{"capabilities":"x"}']) {
 	test(`reports invalid config output (${JSON.stringify(json)})`, () => {
 		const run = runVerdict({overrides: {config: {result: 'success', outputs: {json}}}});
 		assert.equal(run.status, 1, run.stdout + run.stderr);
@@ -129,6 +132,7 @@ test('cleans up an interrupted broker download and removes only completed trunk 
 			'54\tprivate-dependencies-63-1',
 		].join('\n')},
 		'repos/woocommerce/example/actions/runs/60/attempts/1': {stdout: 'completed'},
+		'repos/woocommerce/example/actions/runs/61/attempts/1': {stdout: 'completed'},
 		'repos/woocommerce/example/actions/runs/61/attempts/2': {stdout: 'in_progress'},
 		'repos/woocommerce/example/actions/runs/62/attempts/4': {stderr: 'HTTP 503'},
 		[`delete:${cacheApi}/51`]: {},

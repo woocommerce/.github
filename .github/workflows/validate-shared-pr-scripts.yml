@@ -5,8 +5,7 @@ on:
     paths:
       - composer.json
       - README.md
-      - .github/workflows/plugin-*.yml
-      - .github/workflows/validate-shared-pr-scripts.yml
+      - .github/workflows/*.yml
       - .github/actionlint.yaml
       - actions/**
       - tests/**
@@ -208,7 +207,7 @@ jobs:
           artifact: coverage-php-fixture-${{ github.run_attempt }}
           php-coverage: 'true'
           test-outcome: success
-      # actionlint 1.7.12 recognizes local actions only under ./actions/.
+      # actionlint 1.7.12 does not parse $/ action paths, so lint them as ./ local actions.
       - name: Resolve same-repository actions for linting
         run: |
           sed -i 's|uses: \$/actions/|uses: ./actions/|g' .github/workflows/*.yml

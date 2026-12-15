@@ -16,17 +16,23 @@ cd "$fixture"
 export GITHUB_STEP_SUMMARY="$fixture/summary" QIT_RESULTS_FILE="$fixture/results.json" QIT_ARTIFACT_URL=''
 cat > "$QIT_RESULTS_FILE" <<'JSON'
 {"test_runs":[
-  {"test_type":"activation","status":"failed","test_summary":"activation-1 registered no test run on QIT. The job log has the error."},
-  {"test_type":"validation","status":"failed","test_run_id":10,"test_summary":"validation-1 has no result from QIT test run 10. The job log has the error."},
+  {"test_type":"activation","status":"failed","test_summary":"activation-1 registered no test run on QIT. The job log has the error.","outcome":{"stage":"environment","error_code":"environment_failed","rerun_safety":"safe"}},
+  {"test_type":"phpstan","status":"failed","test_summary":"The action could not confirm that QIT accepted phpstan-1.","outcome":{"stage":"submission","error_code":"submission_unconfirmed","rerun_safety":"unconfirmed"}},
+  {"test_type":"validation","status":"failed","test_run_id":10,"test_summary":"validation-1 has no result from QIT test run 10. The job log has the error.","outcome":{"stage":"result","error_code":"result_timed_out","rerun_safety":"unsafe"}},
   {"test_type":"security","status":"warning","test_run_id":11},
-  {"test_type":"woo-api","status":"failed","test_run_id":12,"wordpress_version":"7.2","woocommerce_version":"11.4","php_version":"8.4","ctrf_json":{"results":{"tests":[{"status":"failed","name":"API assertion"}]}}}
+  {"test_type":"woo-api","status":"failed","test_run_id":12,"wordpress_version":"7.2","woocommerce_version":"11.4","php_version":"8.4","ctrf_json":{"results":{"tests":[{"status":"failed","name":"API assertion"}]}}},
+  {"test_type":"activation","status":"failed","test_run_id":13,"outcome":{"stage":"tests","error_code":"tests_failed","rerun_safety":"unsafe"},"test_package_selection":{"id":"woocommerce/activation:latest","coverage":"fallback"}},
+  {"test_type":"woo-e2e","status":"success","test_run_id":14,"outcome":{"stage":null,"error_code":null,"rerun_safety":null},"test_package_selection":{"id":"woocommerce/woo-e2e:11.4","coverage":"match"}}
 ]}
 JSON
 bash -e summary.sh
-grep -qF 'registration unconfirmed' summary
+grep -qF 'activation | failed at environment, no QIT run | - ' summary
+grep -qF 'phpstan | registration unconfirmed | - ' summary
 grep -qF 'result unavailable | 10' summary
 grep -qF 'warning | 11' summary
 grep -qF 'failed | 12 | 7.2 | 11.4 | 8.4 | API assertion' summary
+grep -qF 'failed | 13 | - | - | - | woocommerce/activation:latest was not written for this WooCommerce version' summary
+grep -qF 'success | 14 | - | - | - | - |' summary
 : > "$QIT_RESULTS_FILE"
 if bash -e summary.sh; then exit 1; fi
 grep -qF 'No QIT report' summary
@@ -59,7 +65,7 @@ mkdir -p "$QIT_HOME" vendor/bin
 cat > vendor/bin/qit <<'MOCK'
 #!/usr/bin/env bash
 if [[ $1 == run:activation ]]; then
-    echo '{"remote_report":"https://example.test/?qit_results=23.signed"}' > "$QIT_HOME/last-run.json"
+    echo '{"test_run_id":23,"remote_report":"https://example.test/?qit_results=23.signed"}' > "$QIT_HOME/last-run.json"
     echo 'Test failed'
     exit 1
 fi
@@ -78,6 +84,33 @@ QIT_STEPS='{"run-activation-test":{"outputs":{"exitcode":"1"}}}'
 if bash -e cli-summary.sh; then exit 1; fi
 grep -q 'activation | 23 | failed .*Activation assertion' summary
 if grep -rE '23.signed|Verify registration' qit-results retained.log summary; then exit 1; fi
+
+# A Woo E2E package written for another WooCommerce: rerun on stable, unless the run was on stable.
+sed -n '/^          - name: Run WC E2E Tests$/,/^          - name: Record Woo E2E runtime$/p' "$root/.github/workflows/plugin-qit.yml" |
+    sed '1,/^            run: |$/d;$d;s/${{ github.workspace }}/$GITHUB_WORKSPACE/g' > woo-e2e.sh
+sed -n '/^          - name: Echo WC E2E results$/,/^          ##############################$/p' "$root/.github/workflows/plugin-qit.yml" |
+    sed '1,/^            run: |$/d;$d;s/^              //;s/${{ github.workspace }}/$GITHUB_WORKSPACE/g' > woo-e2e-echo.sh
+cat > vendor/bin/qit <<'MOCK'
+#!/usr/bin/env bash
+[[ $1 == run:woo-e2e ]] || exit 2
+jq -n --arg reason "$MOCK_REASON" '{test_run_id: 31, test_package_selection: {id: "woocommerce/core-e2e-tests:11.1", coverage: "fallback", reason: $reason}}' > "$QIT_HOME/last-run.json"
+echo 'Tests passed'
+MOCK
+for case in 'stable installed_version_differs stalepackage' '10.9.4 no_package_for_version nopackage'; do
+    read -r version reason flag <<< "$case"
+    : > outputs
+    WC_VERSION_ARG=$version MOCK_REASON=$reason LOCAL_ADDITIONAL_PLUGINS='' GITHUB_OUTPUT="$fixture/outputs" bash woo-e2e.sh > /dev/null 2>&1
+    grep -qx 'exitcode=0' outputs
+    grep -qx "$flag=true" outputs
+    [[ $(grep -c 'package=true' outputs) == 1 ]] || exit 1
+done
+# On stable, the run's own result decides, with a warning; the stable rerun was skipped.
+sed -e "s/\${{ steps.run-woo-e2e-tests.outputs.nopackage }}//;s/\${{ steps.run-woo-e2e-tests.outputs.stalepackage }}/true/" \
+    -e "s/\${{ steps.run-woo-e2e-stable-tests.outputs.exitcode || '1' }}/1/;s/\${{ steps.run-woo-e2e-tests.outputs.exitcode || '1' }}/0/" \
+    woo-e2e-echo.sh > stale-echo.sh
+touch qit-results/qit-woo-e2e-results.txt
+WC_VERSION_ARG=stable bash -e stale-echo.sh > echo.log
+grep -q '::warning title=QIT Woo E2E package older than stable WooCommerce::woocommerce/core-e2e-tests:11.1 was not written' echo.log
 
 cat > composer <<'MOCK'
 #!/usr/bin/env bash

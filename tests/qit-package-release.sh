@@ -65,8 +65,12 @@ set -euo pipefail
 case "$1" in
     run:e2e)
         echo e2e >> "$RUNNER_TEMP/runs"
+        # Like QIT CLI 1.4.0: last-run.json is removed when a run starts, and says where it failed.
+        rm -f "$QIT_HOME/last-run.json"
         if [[ ${SMOKE_MODE:-pass} == download-fail ]]; then
-            echo 'Download failed: HTTP 504 for https://example.com/secret'
+            echo 'The file could not be downloaded from https://example.com/secret (HTTP 504)'
+            jq -n '{outcome: {stage: "download", error_code: "download_failed", http_status: 504, rerun_safety: "safe"}}' \
+                > "$QIT_HOME/last-run.json"
             exit 1
         fi
         [[ "$*" == *"--zip=$CANDIDATE_ZIP"* ]]

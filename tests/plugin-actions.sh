@@ -14,11 +14,17 @@ for workflow in "$root"/.github/workflows/plugin-pr-ci{,-private-deps}.yml; do
     sed -n "/^            node <<'NODE'$/,/^            NODE$/p" "$workflow" | sed '1d;$d' > "$fixture/verdict.cjs"
     test -s "$fixture/verdict.cjs"
     CI_RESULTS='{"integration-tests":{"result":"success"},"e2e-tests":{"result":"skipped"}}' node "$fixture/verdict.cjs"
-    if CI_RESULTS='{"integration-tests":{"result":"skipped"},"e2e-tests":{"result":"skipped"}}' node "$fixture/verdict.cjs" > "$fixture/log"; then
-        echo "Expected $workflow to reject a skipped integration job." >&2
-        exit 1
-    fi
-    grep -Fq 'integration-tests: skipped (required check failed)' "$fixture/log"
+    for result in skipped failure missing; do
+        results='{"e2e-tests":{"result":"skipped"}}'
+        if [[ $result != missing ]]; then
+            results=$(jq -c --arg result "$result" '. + {"integration-tests": {result: $result}}' <<< "$results")
+        fi
+        if CI_RESULTS="$results" node "$fixture/verdict.cjs" > "$fixture/log"; then
+            echo "Expected $workflow to reject a $result integration job." >&2
+            exit 1
+        fi
+        grep -Fq "integration-tests: $result (required check failed)" "$fixture/log"
+    done
 done
 
 # Use a local copy of the broker cache, without a broker token.

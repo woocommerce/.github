@@ -71,7 +71,7 @@ for (const result of ['failure', 'success']) {
 	});
 }
 
-for (const json of ['', '{', '{}']) {
+for (const json of ['', '{', '{}', '{"capabilities":[]}', '{"capabilities":"x"}']) {
 	test(`reports invalid config output (${JSON.stringify(json)})`, () => {
 		const run = runVerdict({overrides: {config: {result: 'success', outputs: {json}}}});
 		assert.equal(run.status, 1, run.stdout + run.stderr);

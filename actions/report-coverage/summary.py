@@ -11,17 +11,7 @@ def expects_coverage(language):
 
     package = json.loads(Path("package.json").read_text())
     local_ci = package.get("config", {}).get("wooLocalCi") or {}
-    declared = local_ci.get("jsCoverage")
-    if isinstance(declared, bool):
-        return declared
-    # Existing Vitest callers opt in through their test command.
-    args = iter(package.get("scripts", {}).get("test:js", "").split())
-    for arg in args:
-        if arg in ("--coverage", "--coverage.enabled"):
-            return next(args, None) != "false"
-        if arg in ("--coverage=true", "--coverage.enabled=true"):
-            return True
-    return False
+    return local_ci.get("jsCoverage") is True
 
 
 artifact, outcome = sys.argv[1:]

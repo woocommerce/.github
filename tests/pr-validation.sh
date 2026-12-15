@@ -35,7 +35,7 @@ git switch --quiet --create change
 # Coverage belongs to the individual test leg, including integration-only legs.
 coverage="$actions/report-coverage/summary.py"
 mkdir coverage
-echo '{"scripts":{"test:js":"vitest --coverage"}}' > package.json
+echo '{"config":{"wooLocalCi":{"jsCoverage":true}},"scripts":{"test:js":"vitest run"}}' > package.json
 export PHP_COVERAGE=true
 echo '<coverage><project><metrics statements="4" coveredstatements="1"/></project></coverage>' > coverage/clover.xml
 [[ $(python3 "$coverage" coverage-php-integration success) == 'PHP line coverage: 1/4 (25.0%)' ]]
@@ -64,7 +64,7 @@ echo '{"config":{"wooLocalCi":{"jsCoverage":true}}}' > package.json
 expect_failure python3 "$coverage" coverage-js success
 echo '{"config":{"wooLocalCi":{"jsCoverage":false}},"scripts":{"test:js":"vitest --coverage"}}' > package.json
 python3 "$coverage" coverage-js success
-echo '{"scripts":{"test:js":"vitest --coverage false"}}' > package.json
+echo '{"scripts":{"test:js":"vitest --coverage --coverage.reporter=text"}}' > package.json
 python3 "$coverage" coverage-js success
 echo '{"scripts":{"test:js":"vitest"}}' > package.json
 python3 "$coverage" coverage-js success

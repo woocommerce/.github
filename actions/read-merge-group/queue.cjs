@@ -4,7 +4,7 @@ const fs = require( 'node:fs' );
 const sha = /^[a-f0-9]{40}$/;
 const branchName = ( ref ) => ref.slice( 'refs/heads/'.length );
 
-function selectGroup( nodes, event, repository ) {
+function selectGroup( nodes, event, repository, isMergedPrefix = () => false ) {
 	const { base_ref: baseRef, base_sha: base, head_sha: head } = event;
 	if ( ! baseRef?.startsWith( 'refs/heads/' ) || ! sha.test( base ) || ! sha.test( head ) || base === head ) {
 		throw new Error( 'Invalid merge group base or head.' );
@@ -14,10 +14,13 @@ function selectGroup( nodes, event, repository ) {
 	const entries = [];
 	const seen = new Set();
 
-	// The queue can change after the event. Follow commit IDs, and fail if the
-	// active entries no longer cover the exact range Actions is checking.
+	// Follow the commit chain, even if an earlier entry has already merged
+	// and disappeared from the queue while this run was starting.
 	for ( let commit = head; commit !== base; ) {
 		const entry = byHead.get( commit );
+		if ( ! entry && entries.length > 0 && isMergedPrefix( base, commit ) ) {
+			break;
+		}
 		const pr = entry?.pullRequest;
 		const parent = entry?.baseCommit?.oid;
 		if ( ! Number.isSafeInteger( pr?.number ) || pr.baseRefName !== branchName( baseRef ) || ! sha.test( parent ) || seen.has( commit ) ) {
@@ -42,6 +45,20 @@ function changelogMode( entry, readLabels ) {
 		return 'skip';
 	}
 	return readLabels( entry.number ).includes( 'no changelog' ) ? 'optional' : 'require';
+}
+
+function alreadyOnTarget( gh, repository, ref, base, commit ) {
+	const path = ref.split( '/' ).slice( 1 ).map( encodeURIComponent ).join( '/' );
+	const target = JSON.parse( gh( [ `repos/${ repository }/git/ref/${ path }` ] ) );
+	if ( target.ref !== ref || target.object?.type !== 'commit' || ! sha.test( target.object.sha ) ) {
+		return false;
+	}
+	const tip = target.object.sha;
+	const isAncestor = ( ancestor, descendant ) => ancestor === descendant || gh( [
+		`repos/${ repository }/compare/${ ancestor }...${ descendant }?per_page=1`,
+		'--jq', '.merge_base_commit.sha',
+	] ).trim() === ancestor;
+	return isAncestor( commit, tip ) && isAncestor( base, commit );
 }
 
 function readGroup() {
@@ -76,7 +93,9 @@ function readGroup() {
 		'-f', `owner=${ owner }`, '-f', `name=${ name }`, '-f', `branch=${ branchName( event.base_ref ) }`,
 	] ) );
 	const nodes = pages.flatMap( ( page ) => page.data.repository?.mergeQueue?.entries.nodes ?? [] );
-	const entries = selectGroup( nodes, event, GITHUB_REPOSITORY );
+	const entries = selectGroup( nodes, event, GITHUB_REPOSITORY, ( base, commit ) =>
+		alreadyOnTarget( gh, GITHUB_REPOSITORY, event.base_ref, base, commit )
+	);
 	let checkChangelog = false;
 	if ( READ_CHANGELOG_LABELS === 'true' ) {
 		const readLabels = ( number ) => gh( [
@@ -90,7 +109,7 @@ function readGroup() {
 	fs.appendFileSync( GITHUB_OUTPUT, `entries=${ JSON.stringify( entries ) }\ncheck-changelog=${ checkChangelog }\n` );
 }
 
-module.exports = { selectGroup, changelogMode };
+module.exports = { selectGroup, changelogMode, alreadyOnTarget };
 
 if ( require.main === module ) {
 	try {

@@ -65,7 +65,8 @@ mkdir -p "$QIT_HOME" vendor/bin
 cat > vendor/bin/qit <<'MOCK'
 #!/usr/bin/env bash
 if [[ $1 == run:activation ]]; then
-    echo '{"test_run_id":23,"remote_report":"https://example.test/?qit_results=23.signed"}' > "$QIT_HOME/last-run.json"
+    # A report URL with another ID: the run ID must come from `test_run_id`.
+    echo '{"test_run_id":23,"remote_report":"https://example.test/?qit_results=99.signed"}' > "$QIT_HOME/last-run.json"
     echo 'Test failed'
     exit 1
 fi
@@ -83,7 +84,7 @@ QIT_STEPS='{"run-activation-test":{"outputs":{"exitcode":"1"}}}'
 : > summary
 if bash -e cli-summary.sh; then exit 1; fi
 grep -q 'activation | 23 | failed .*Activation assertion' summary
-if grep -rE '23.signed|Verify registration' qit-results retained.log summary; then exit 1; fi
+if grep -rE '(23|99).signed|Verify registration' qit-results retained.log summary; then exit 1; fi
 
 # A Woo E2E package written for another WooCommerce: rerun on stable, unless the run was on stable.
 sed -n '/^          - name: Run WC E2E Tests$/,/^          - name: Record Woo E2E runtime$/p' "$root/.github/workflows/plugin-qit.yml" |

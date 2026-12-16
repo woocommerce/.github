@@ -158,6 +158,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the WooCommerce reader pin is on trunk
+        shell: bash
+        run: |
+          pin=$(sed -nE 's|^[[:space:]]*base_url=https://raw\.githubusercontent\.com/woocommerce/woocommerce/([0-9a-f]{40})/packages/js/extension-tooling/bin$|\1|p' actions/read-plugin-config/action.yml)
+          if [[ ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Expected one WooCommerce commit SHA in the config reader URL.'
+            exit 1
+          fi
+          merge_base=$(curl --fail --silent --show-error --proto '=https' \
+            --connect-timeout 10 --max-time 30 --retry 3 \
+            "https://api.github.com/repos/woocommerce/woocommerce/compare/$pin...trunk?per_page=1" | jq -er '.merge_base_commit.sha')
+          if [[ "$merge_base" != "$pin" ]]; then
+            echo "::error::WooCommerce config reader pin $pin is outside trunk history. Use the landed trunk commit."
+            exit 1
+          fi
       - name: Prepare extension metadata without its own reader
         run: |
           cat > package.json <<'JSON'

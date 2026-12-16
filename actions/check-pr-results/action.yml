@@ -1,5 +1,5 @@
 name: Check pull request results
-description: Require successful PR CI and successful or skipped version validation.
+description: Require successful CI and version validation, with release PRs allowed to skip the version job.
 
 inputs:
   ci-result:
@@ -15,6 +15,7 @@ runs:
     - name: Check the PR results
       shell: bash
       env:
+        EVENT_NAME: ${{ github.event_name }}
         CI_RESULT: ${{ inputs.ci-result }}
         VERSION_RESULT: ${{ inputs.version-result }}
       run: |
@@ -25,7 +26,7 @@ runs:
         fi
 
         echo "Version validation: $VERSION_RESULT"
-        if [[ "$VERSION_RESULT" != 'success' && "$VERSION_RESULT" != 'skipped' ]]; then
+        if [[ "$VERSION_RESULT" != 'success' && ( "$VERSION_RESULT" != 'skipped' || "$EVENT_NAME" == 'merge_group' ) ]]; then
           echo "::error::Version validation did not pass ($VERSION_RESULT). See the Validate @version Tag job."
           exit 1
         fi

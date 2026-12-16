@@ -192,8 +192,8 @@ test_archive() {
 
 case "${1:-}" in
     changed)
-        # Compare the PR merge commit with its first parent, even in the sparse filter checkout.
-        git diff-tree -r --quiet --no-renames HEAD^ HEAD -- tests/qit tests/e2e tests/fixtures tests/integration/fixtures.php tests/_support tests/_data tests/upgrade \
+        # Compare the queued commit to its event base, or the PR merge commit to its first parent.
+        git diff-tree -r --quiet --no-renames "${2:-HEAD^}" HEAD -- tests/qit tests/e2e tests/fixtures tests/integration/fixtures.php tests/_support tests/_data tests/upgrade \
             bin/hooks/e2e-prepare.sh bin/configure_wp_env.sh .wp-env.test.json package.json pnpm-lock.yaml || {
             [[ $? == 1 ]] || exit 1
             echo 'changed=true' >> "$GITHUB_OUTPUT"

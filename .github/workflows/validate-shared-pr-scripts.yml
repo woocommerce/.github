@@ -67,7 +67,18 @@ jobs:
           test "$BASELINE" = false:false
       - name: Test the shared validators
         run: bash tests/pr-validation.sh
+      - name: Check out the shared JS receipt cases
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: woocommerce/woocommerce
+          ref: 3763085ddee1b9de7783e88d1cb484dd91f5e0cb # Re-pin to trunk after woocommerce/woocommerce#72075 merges.
+          path: .fixtures/woocommerce
+          sparse-checkout: packages/js/extension-tooling/test/fixtures/local-ci-js-receipts.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Test local CI receipt verification
+        env:
+          LOCAL_CI_JS_RECEIPT_CASES: .fixtures/woocommerce/packages/js/extension-tooling/test/fixtures/local-ci-js-receipts.json
         run: node --test tests/local-ci-receipts.cjs
       - name: Look up receipts without a local CI config
         id: receipts

@@ -64,7 +64,6 @@ function setup(options = {}) {
 							woo: {capabilities: {jsTests: options.jsTests ?? true}},
 							wooLocalCi: {jsCoverage: options.jsCoverage},
 						},
-						scripts: {'test:js': options.jsScript ?? 'vitest'},
 					})};
 				}
 				if (path === 'tools/php-stubs/composer.json') {
@@ -158,9 +157,6 @@ for (const [label, opts] of [
 	['missing image match', {checks: (run, metadata) => [{...run, external_id: metadata.replace('docker', 'native')}]}],
 	['incomplete check page', {totalCount: 150}],
 	['newest receipt is still running', {checks: (run) => [run, {...run, id: 43, status: 'in_progress'}]}],
-	['JS tests declare coverage', {jobName: js, jsCoverage: true}],
-	['JS tests have no coverage declaration', {jobName: js}],
-	['JS tests have a non-boolean coverage declaration', {jobName: js, jsCoverage: 'false'}],
 	['private-deps CI owns PHPStan even without private stubs', {jobName: phpstan, privatePhpstan: true}],
 	['PHPStan uses a private repository', {jobName: phpstan, stubManifest: {repositories: [{type: 'vcs'}]}}],
 ]) {
@@ -174,19 +170,21 @@ for (const [label, opts] of [
 	});
 }
 
-for (const [label, opts] of [
-	['docs-only JavaScript job', {frontend: false, jsCoverage: true, jsScript: 'vitest --coverage'}],
-	['frontend JavaScript job without tests', {jsTests: false}],
-	['frontend JavaScript job with tests that produce no coverage', {jsCoverage: false}],
-]) {
-	test(`accepts a receipt for a ${label}`, async () => {
-		const fixture = setup({jobName: js, ...opts});
-		await fixture.run();
-		assert.deepEqual(JSON.parse(fixture.outputs.receipts), {
-			[js]: {substituted: true, id: 42},
+const jsReceiptCases = process.env.LOCAL_CI_JS_RECEIPT_CASES;
+test('accepts the same JS jobs as the extension planner', {
+	skip: !jsReceiptCases && !process.env.CI && 'Set LOCAL_CI_JS_RECEIPT_CASES to the WooCommerce fixture path',
+}, async (t) => {
+	assert.ok(jsReceiptCases, 'Set LOCAL_CI_JS_RECEIPT_CASES to the WooCommerce fixture path');
+	const cases = JSON.parse(readFileSync(jsReceiptCases, 'utf8'));
+	for (const {label, change, jsTests, jsCoverage, expectedJobs} of cases) {
+		await t.test(label, async () => {
+			const fixture = setup({jobName: js, frontend: change === 'frontend', jsTests, jsCoverage});
+			await fixture.run();
+			const expected = Object.fromEntries(expectedJobs.map((name) => [name, {substituted: true, id: 42}]));
+			assert.deepEqual(JSON.parse(fixture.outputs.receipts), expected);
 		});
-	});
-}
+	}
+});
 
 for (const [jobName, options] of [
 	[isolated, {config: {eligible: [{type: 'php-isolated', match: {phpVersion: '8.4'}}]}}],

@@ -65,8 +65,14 @@ set -euo pipefail
 case "$1" in
     run:e2e)
         echo e2e >> "$RUNNER_TEMP/runs"
+        # Like QIT CLI 1.4.0: last-run.json is removed when a run starts, and says where it failed.
+        rm -f "$QIT_HOME/last-run.json"
         if [[ ${SMOKE_MODE:-pass} == download-fail ]]; then
-            echo 'Download failed: HTTP 504 for https://example.com/secret'
+            echo 'The file could not be downloaded from https://example.com/secret (HTTP 504)'
+            # The test package runs on this runner and can rewrite last-run.json.
+            jq -n --argjson status "${MOCK_HTTP_STATUS:-504}" \
+                '{outcome: {stage: "download", error_code: "download_failed", http_status: $status, rerun_safety: "safe"}}' \
+                > "$QIT_HOME/last-run.json"
             exit 1
         fi
         [[ "$*" == *"--zip=$CANDIDATE_ZIP"* ]]
@@ -275,6 +281,10 @@ expect_failure 'must run browser tests' env SMOKE_MODE=download-fail bash "$tool
 [[ $(cat "$RUNNER_TEMP/runs") == e2e ]]
 grep -qF 'Download failed: HTTP 504' "$GITHUB_STEP_SUMMARY"
 if grep -qF 'example.com/secret' "$GITHUB_STEP_SUMMARY"; then exit 1; fi
+# Only a number reaches the summary.
+: > "$GITHUB_STEP_SUMMARY"
+expect_failure 'must run browser tests' env SMOKE_MODE=download-fail MOCK_HTTP_STATUS='"504 https://example.com/secret"' bash "$tools/qit-prepare.sh" test
+if grep -qE 'Download failed|example.com/secret' "$GITHUB_STEP_SUMMARY"; then exit 1; fi
 expect_failure 'successful lifecycle phases' env SMOKE_MODE=teardown-fail bash "$tools/qit-prepare.sh" test
 expect_failure 'successful lifecycle phases' env SMOKE_MODE=missing-lifecycle bash "$tools/qit-prepare.sh" test
 

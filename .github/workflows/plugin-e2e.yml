@@ -13,14 +13,9 @@ name: Acceptance tests with Docker
 #       artifact-id: ${{ needs.build.outputs.artifact-id }}
 #       source-sha: ${{ needs.build.outputs.source-sha }}
 #       sha256: ${{ needs.build.outputs.sha256 }}
-#     secrets:
-#       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
 on:
   workflow_call:
-    secrets:
-      ORG_DOWNLOADS:
-        required: false
     inputs:
       # Optional normalized config.woo from github.sha, provided by the PR CI planner.
       event-config:
@@ -47,8 +42,8 @@ on:
       php-version:
         type: string
         default: ''
-      # Integration plugins that need ORG_DOWNLOADS (config.woo.e2e.privatePlugins) run only
-      # for trusted callers; specs tagged @integration are skipped otherwise.
+      # Specs tagged @integration run only for trusted callers. With config.woo.e2e.privatePlugins
+      # they need the broker: a trusted run fails here, use plugin-e2e-private-deps.yml.
       trusted-plugins:
         type: boolean
         default: false
@@ -94,6 +89,12 @@ jobs:
 
     steps:
 
+      - name: Require the broker for private plugins
+        if: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins }}
+        run: |
+          echo "::error::config.woo.e2e.privatePlugins needs the private dependencies broker: use plugin-e2e-private-deps.yml."
+          exit 1
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,10 +124,8 @@ jobs:
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
 
-      # Keep ORG_DOWNLOADS out of the dependency install step: install scripts must not see it.
       - name: Setup Environment
         env:
-          ORG_DOWNLOADS: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins && secrets.ORG_DOWNLOADS || '' }}
           E2E_PLUGIN_ZIP: ${{ steps.candidate.outputs.zip }}
         # With no ZIP path, `prepare` builds a ZIP from source; require the verified one instead.
         run: |

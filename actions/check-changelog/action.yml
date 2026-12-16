@@ -1,5 +1,5 @@
 name: Check changelog
-description: Validate a plugin's Jetpack Changelogger change files in a pull request or before compiling a release.
+description: Validate a plugin's Jetpack Changelogger change files in a pull request, in a merge group, or before compiling a release.
 
 # Use it as the only step of the job that branch protection requires, so the check keeps its name:
 #
@@ -33,7 +33,16 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Read the queued pull requests and changelog waivers
+      if: github.event_name == 'merge_group' && inputs.all != 'true'
+      id: group
+      uses: $/actions/read-merge-group
+      with:
+        github-token: ${{ inputs.github-token }}
+        changelog-labels: 'true'
+
     - name: Decide what to check
+      if: github.event_name != 'merge_group' || inputs.all == 'true'
       id: decide
       shell: bash
       env:
@@ -93,8 +102,8 @@ runs:
           echo "$REASON"
         fi
 
-    - name: Check out the pull request
-      if: steps.decide.outputs.mode == 'require' || steps.decide.outputs.mode == 'optional'
+    - name: Check out the candidate
+      if: steps.decide.outputs.mode == 'require' || steps.decide.outputs.mode == 'optional' || steps.group.outputs.check-changelog == 'true'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         # The check diffs against the merge base with the target branch.
@@ -102,19 +111,19 @@ runs:
         persist-credentials: false
 
     - name: Set up PHP
-      if: steps.decide.outputs.mode == 'require' || steps.decide.outputs.mode == 'optional'
+      if: steps.decide.outputs.mode == 'require' || steps.decide.outputs.mode == 'optional' || steps.group.outputs.check-changelog == 'true'
       uses: $/actions/setup-plugin-env
       with:
         php-version: '8.4'
         composer-cache: true
 
     - name: Install PHP dependencies
-      if: steps.decide.outputs.mode == 'require' || steps.decide.outputs.mode == 'optional'
+      if: steps.decide.outputs.mode == 'require' || steps.decide.outputs.mode == 'optional' || steps.group.outputs.check-changelog == 'true'
       shell: bash
       run: composer install --prefer-dist --no-progress --no-ansi --no-interaction
 
     - name: Check the change file
-      if: steps.decide.outputs.mode != 'skip'
+      if: steps.decide.outputs.mode != '' && steps.decide.outputs.mode != 'skip'
       shell: bash
       env:
         MODE: ${{ steps.decide.outputs.mode }}
@@ -125,3 +134,10 @@ runs:
           require) bash "$GITHUB_ACTION_PATH/check_changelog.sh" ;;
           *) echo "::error::Unknown changelog validation mode."; exit 1 ;;
         esac
+
+    - name: Check queued changelog entries
+      if: steps.group.outputs.check-changelog == 'true'
+      shell: bash
+      env:
+        MERGE_GROUP_ENTRIES: ${{ steps.group.outputs.entries }}
+      run: bash "$GITHUB_ACTION_PATH/../read-merge-group/validate.sh" changelog

@@ -1,5 +1,5 @@
 name: Check @version tags
-description: Require `@version x.x.x` in the class, trait, interface or enum DocBlock of every PHP file a plugin pull request changes.
+description: Require `@version x.x.x` in the class, trait, interface or enum DocBlock of every PHP file a plugin pull request or merge group changes.
 
 # Use it as the only step of the job that branch protection requires, so the check keeps its name:
 #
@@ -18,7 +18,12 @@ description: Require `@version x.x.x` in the class, trait, interface or enum Doc
 runs:
   using: composite
   steps:
-    - name: Check out the pull request
+    - name: Read the queued pull requests
+      if: github.event_name == 'merge_group'
+      id: group
+      uses: $/actions/read-merge-group
+
+    - name: Check out the candidate
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         # The comparison below needs the merge base with the target branch.
@@ -26,6 +31,7 @@ runs:
         persist-credentials: false
 
     - name: Validate @version tags on changed PHP files
+      if: github.event_name != 'merge_group'
       shell: bash
       env:
         BASE_REF: ${{ github.base_ref }}
@@ -34,14 +40,11 @@ runs:
           echo "::error::Run this action on a pull_request event."
           exit 1
         fi
-        # git runs on its own line so a failed comparison fails the check, and the
-        # file names stay in shell variables, never in workflow expression syntax.
-        FILES=$(git -c core.quotePath=false diff --name-only --diff-filter=ACM "origin/${BASE_REF}...HEAD" -- '*.php')
-        if [ -z "$FILES" ]; then
-          echo "✅ No PHP files changed. Skipping validation."
-          exit 0
-        fi
-        echo "🔹 Changed PHP files:"
-        echo "$FILES"
-        mapfile -t FILE_ARRAY <<< "$FILES"
-        bash "$GITHUB_ACTION_PATH/version_updated.sh" "${FILE_ARRAY[@]}"
+        bash "$GITHUB_ACTION_PATH/check_changed_versions.sh" "origin/${BASE_REF}...HEAD"
+
+    - name: Validate @version tags for queued pull requests
+      if: github.event_name == 'merge_group'
+      shell: bash
+      env:
+        MERGE_GROUP_ENTRIES: ${{ steps.group.outputs.entries }}
+      run: bash "$GITHUB_ACTION_PATH/../read-merge-group/validate.sh" version

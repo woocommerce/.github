@@ -37,9 +37,11 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 ### Local CI receipts
 
-Both shared PR workflows support `gh local-ci` on same-repository pull requests. Before opting in, verify that a separate workflow runs the plugin's full CI suite without receipts on every push to the base branch or as a required merge-queue check. Run spelling, PHP and JavaScript checks, PHPStan, workflow lint, PHPUnit, integration tests, the package build, Plugin Check, and E2E as applicable to the plugin. A base-branch run tests the commit that landed. A merge-queue run tests the candidate before it lands.
+Both shared PR workflows support `gh local-ci` on same-repository pull requests. Before opting in, verify that a separate workflow runs every receipt-eligible check without receipts on each push to the base branch or as a required merge-queue check. Keep jobs that are ineligible for receipts on their normal Actions paths. A base-branch run tests the commit that landed. A merge-queue run tests the candidate before it lands.
 
-Keep `plugin-pr-ci.yml` and `plugin-pr-ci-private-deps.yml` on the `pull_request` trigger. They use pull request metadata to select jobs, so adding a `push` or `merge_group` trigger can skip suites such as integration tests and E2E with private plugins. If you use a merge queue, make sure the branch's required checks report on `merge_group`.
+For a native merge queue, add `merge_group: { types: [checks_requested] }` to callers of `plugin-pr-ci.yml` and to the caller that reports `Check changelog`. Run the shared version and changelog actions with `contents: read` and `pull-requests: read` for every queue event, including queued release branches. Keep the aggregate `Required checks` job. Give queued runs a concurrency group based on the queue ref or SHA. The workflow compares the queued head with its event base, uses default test versions, and runs its checks in Actions. The version and changelog actions apply each queued PR's exemptions to its own changes and fail if GitHub can no longer resolve the group.
+
+Use `plugin-pr-ci-private-deps.yml` for `pull_request` events. On merge groups, the standard workflow runs public E2E cases and keeps the private integration and E2E suites on trusted PR runs. Verify that private suites still run on their trusted PR path before enabling receipts.
 
 To opt in, give the caller job the display name `CI`, set `with.local-ci-receipts: true`, grant it `checks: read`, and add an enabled `.github/local-ci.json` on the plugin's base branch.
 

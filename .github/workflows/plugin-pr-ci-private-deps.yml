@@ -158,6 +158,11 @@ jobs:
         WP_VERSION: ${{ steps.extract-commit-values.outputs.WP_VERSION }}
         PHP_VERSION: ${{ steps.extract-commit-values.outputs.PHP_VERSION }}
       steps:
+        - name: Require a pull request for private dependency CI
+          if: github.event_name == 'merge_group'
+          run: |
+            echo "::error::Private dependency CI requires a pull_request caller."
+            exit 1
         - name: Read config.woo
           id: config
           uses: $/actions/read-plugin-config

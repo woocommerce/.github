@@ -153,7 +153,7 @@ test_archive() {
         ' "$ctrf" > /dev/null ||
         [[ $blob_state == missing ]]; then
         # The CLI's error can include signed URLs and response bodies. Keep only the response code.
-        jq -r '.outcome | select(.stage == "download" and .http_status) | "Download failed: HTTP \(.http_status)"' \
+        jq -r '.outcome | select(.stage == "download" and (.http_status | type == "number")) | "Download failed: HTTP \(.http_status)"' \
             "$QIT_HOME/last-run.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
         echo "::error::QIT must run browser tests and generate both reports." >&2
         exit 1

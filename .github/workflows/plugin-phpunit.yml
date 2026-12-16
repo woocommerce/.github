@@ -2,14 +2,13 @@ name: PHP Unit Tests
 
 # PHPUnit on the host, one job per leg of config.woo.phpunit.legs (or config.woo.integration.legs
 # with `suite: integration`), planned by the shared config reader and installed by the plugin's
-# bin/install.sh. Private plugins are downloaded only for trusted callers.
+# bin/install.sh. Trusted callers get the suite's WordPress.org plugins; private plugins come from
+# the private dependencies broker through plugin-phpunit-private-deps.yml.
 #
 #   php-tests:
 #     uses: woocommerce/.github/.github/workflows/plugin-phpunit.yml@<commit SHA>
 #     with:
 #       trusted-plugins: true
-#     secrets:
-#       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
 on:
   workflow_call:
@@ -30,9 +29,9 @@ on:
       php-version:
         type: string
         default: ''
-      # Private plugins (config.woo.privatePlugins) come from the token that only trusted
-      # (scheduled, dispatched or release) callers pass. Pull requests run without them, so
-      # the tests that need them skip there.
+      # Trusted (scheduled, dispatched or release) callers download the WordPress.org plugins in
+      # config.woo.privatePlugins. A release or all-plugins source fails the leg: those need the
+      # broker. Pull requests run without them, so the tests that need them skip there.
       trusted-plugins:
         type: boolean
         default: false
@@ -40,9 +39,6 @@ on:
       scheduled:
         type: boolean
         default: false
-    secrets:
-      ORG_DOWNLOADS:
-        required: false
 
 permissions:
   contents: read
@@ -128,11 +124,9 @@ jobs:
 
     steps:
 
-      # Before checkout, so the token never reaches a step that runs repository code.
       - name: Download private plugins
         if: ${{ inputs.trusted-plugins && toJSON(fromJSON(needs.config.outputs.json).privatePlugins) != '[]' }}
         env:
-          GH_TOKEN: ${{ secrets.ORG_DOWNLOADS }}
           SUITE: ${{ inputs.suite }}
           PLUGINS: ${{ toJSON(fromJSON(needs.config.outputs.json).privatePlugins) }}
         run: |
@@ -142,38 +136,17 @@ jobs:
           while IFS= read -r plugin; do
             slug=$(jq -er '.slug | select(test("^[a-z0-9]+(-[a-z0-9]+)*$"))' <<< "$plugin")
             zip="$RUNNER_TEMP/plugin-zips/$slug.zip"
-            # The leg's release of this plugin: empty for the latest, a tag, or `<x.y.z` for the
-            # newest release older than x.y.z (config.woo.phpunit.legs[].plugins).
-            version=$(jq -r --arg slug "$slug" '.pluginVersions[$slug] // ""' <<< "$LEG")
             source=$(jq -r .source <<< "$plugin")
-            if [[ -n "$version" && "$source" != release ]]; then
+            if [[ "$source" != wordpress.org ]]; then
+              echo "::error::$slug comes from a private repository: use plugin-phpunit-private-deps.yml."
+              exit 1
+            fi
+            # Legs pin release plugins only (config.woo.phpunit.legs[].plugins).
+            if [[ -n $(jq -r --arg slug "$slug" '.pluginVersions[$slug] // ""' <<< "$LEG") ]]; then
               echo "::error::$slug: a leg can pin only release plugins."
               exit 1
             fi
-            if [[ "$version" == '<'* ]]; then
-              minimum=${version#<}
-              version=$(gh release list --repo "woocommerce/$slug" --limit 100 --json tagName --jq '.[].tagName' |
-                grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | { cat; echo "$minimum"; } | sort -V -u |
-                awk -v minimum="$minimum" '$0 == minimum { print previous; exit } { previous = $0 }')
-              [[ -n "$version" ]] || { echo "::error::Found no $slug release older than $minimum."; exit 1; }
-            fi
-            [[ -z "$version" || "$version" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] || { echo "::error::Invalid $slug release '$version'."; exit 1; }
-            case $source in
-              release)
-                gh release download ${version:+"$version"} --repo "woocommerce/$slug" --pattern "$slug.zip" --output "$zip"
-                echo "$slug release: ${version:-latest}" | tee -a "$GITHUB_STEP_SUMMARY"
-                ;;
-              all-plugins)
-                gh api -H 'Accept: application/vnd.github.raw' "repos/woocommerce/all-plugins/contents/product-packages/$slug/$slug.zip" > "$zip"
-                ;;
-              wordpress.org)
-                curl --fail --silent --show-error --location --proto '=https' --output "$zip" "https://downloads.wordpress.org/plugin/$slug.latest-stable.zip"
-                ;;
-              *)
-                echo "::error::Unknown source for $slug."
-                exit 1
-                ;;
-            esac
+            curl --fail --silent --show-error --location --proto '=https' --output "$zip" "https://downloads.wordpress.org/plugin/$slug.latest-stable.zip"
             unzip -q "$zip" -d "$plugins_dir"
             test -f "$plugins_dir/$slug/$slug.php"
             if [[ $(jq -r .hookOnly <<< "$plugin") != true ]]; then

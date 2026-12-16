@@ -47,7 +47,7 @@ runs:
       run: |
         directory=$(mktemp -d "$RUNNER_TEMP/woo-config.XXXXXX")
         # Use one reviewed WooCommerce trunk commit for both files before merging a pin update.
-        base_url=https://raw.githubusercontent.com/woocommerce/woocommerce/d82d202026459e6cbe8af6946ad47e93f277a600/packages/js/extension-tooling/bin
+        base_url=https://raw.githubusercontent.com/woocommerce/woocommerce/7321a3101b540e229e4092bb750ac24c59c70b6f/packages/js/extension-tooling/bin
         for file in woo-config.sh woo-config.schema.json; do
           curl --fail --silent --show-error --proto '=https' \
             --connect-timeout 10 --max-time 30 --retry 3 \

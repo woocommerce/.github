@@ -261,7 +261,7 @@ jobs:
       if: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' }}
       uses: ./.github/workflows/plugin-build-zip.yml
 
-    # Private E2E setup can need credentials even when its private cases are excluded.
+    # Private E2E setup needs the private plugins even when its private cases are excluded.
     e2e-tests:
       name: E2E tests
       needs: [changes, config, build_project]

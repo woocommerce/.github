@@ -1,0 +1,36 @@
+name: Report plugin test coverage
+description: Upload Clover reports and require usable metrics when tests promise coverage.
+
+inputs:
+  artifact:
+    description: Coverage artifact name.
+    required: true
+  php-coverage:
+    description: Whether this PHPUnit leg requested Clover output.
+    default: 'false'
+  retention-days:
+    description: Retention for uploaded Clover reports.
+    default: '90'
+  test-outcome:
+    description: Outcome of the step that runs the test suite.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Upload coverage report
+      if: always() && hashFiles('coverage/clover.xml') != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: ${{ inputs.artifact }}
+        path: coverage/
+        retention-days: ${{ inputs.retention-days }}
+
+    - name: Coverage summary
+      if: always()
+      shell: bash
+      env:
+        ARTIFACT: ${{ inputs.artifact }}
+        PHP_COVERAGE: ${{ inputs.php-coverage }}
+        TEST_OUTCOME: ${{ inputs.test-outcome }}
+      run: python3 "$GITHUB_ACTION_PATH/summary.py" "$ARTIFACT" "$TEST_OUTCOME" >> "$GITHUB_STEP_SUMMARY"

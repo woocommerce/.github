@@ -53,7 +53,7 @@ Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitution
 
 Set a rule's `sampleRate` to an integer from 0 to 100. Actions reruns that percentage of jobs with passing receipts and compares the results. The sample bucket is deterministic and predictable from the PR head and job name. Use it to measure whether local and Actions results agree.
 
-Markdown-only JavaScript jobs can use a receipt. A job that runs frontend unit tests can use a receipt only when `package.json` sets `config.wooLocalCi.jsCoverage` to `false`. Set it only for suites that produce no coverage report. Other frontend test jobs run in Actions and can upload the report. PHPStan runs in Actions for the private-dependencies workflow and for stubs from a custom Composer repository.
+Markdown-only JavaScript jobs can use a receipt. A job that runs frontend unit tests can use a receipt only when `package.json` sets `config.wooLocalCi.jsCoverage` to `false`. Use `false` for suites that produce no coverage report. Other frontend test jobs run in Actions and can upload the report. Set `config.wooLocalCi.jsCoverage` to `true` to require a usable `coverage/clover.xml` after successful frontend unit tests. PHPStan runs in Actions for the private-dependencies workflow and for stubs from a custom Composer repository.
 
 To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` from the plugin caller. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.
 

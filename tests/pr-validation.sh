@@ -32,6 +32,69 @@ git -c user.name=Test -c user.email=test@example.test commit --quiet --allow-emp
 git update-ref refs/remotes/origin/trunk HEAD
 git switch --quiet --create change
 
+# Coverage belongs to the individual test leg, including integration-only legs.
+coverage="$actions/report-coverage/summary.py"
+mkdir coverage
+echo '{"config":{"wooLocalCi":{"jsCoverage":true}},"scripts":{"test:js":"vitest run"}}' > package.json
+export PHP_COVERAGE=true
+echo '<coverage><project><metrics statements="4" coveredstatements="1"/></project></coverage>' > coverage/clover.xml
+[[ $(python3 "$coverage" coverage-php-integration success) == 'PHP line coverage: 1/4 (25.0%)' ]]
+[[ $(python3 "$coverage" coverage-php-integration failure) == 'PHP line coverage: 1/4 (25.0%)' ]]
+[[ $(python3 "$coverage" coverage-js success) == 'JS line coverage: 1/4 (25.0%)' ]]
+echo '<coverage><project><metrics statements="0" coveredstatements="0"/></project></coverage>' > coverage/clover.xml
+expect_failure python3 "$coverage" coverage-php-integration success
+[[ $(PHP_COVERAGE=false python3 "$coverage" coverage-php-unit success) == 'PHP line coverage: no statements' ]]
+: > coverage/clover.xml
+expect_failure python3 "$coverage" coverage-php-unit success
+PHP_COVERAGE=false python3 "$coverage" coverage-php-unit success
+echo '<?xml version="1.0" encoding="bogus"?><coverage/>' > coverage/clover.xml
+expect_failure python3 "$coverage" coverage-php-unit success
+python3 "$coverage" coverage-php-unit failure
+for invalid_metrics in '<metrics statements="4" coveredstatements="9"/>' ''; do
+    printf '<coverage><project>%s</project></coverage>\n' "$invalid_metrics" > coverage/clover.xml
+    if coverage_error=$(python3 "$coverage" coverage-php-unit success 2>&1); then
+        echo "Invalid Clover metrics should fail the job." >&2
+        exit 1
+    fi
+    if [[ $coverage_error != *'::error::PHP coverage:'*'has invalid metrics.' ]]; then
+        printf '%s\n' "$coverage_error" >&2
+        exit 1
+    fi
+done
+rm coverage/clover.xml
+if python3 "$coverage" coverage-php-unit success > coverage-summary 2>/dev/null; then
+    echo "Missing PHP coverage should fail the job." >&2
+    exit 1
+fi
+grep -q 'coverage/clover.xml is missing' coverage-summary
+python3 "$coverage" coverage-php-unit failure
+unset PHP_COVERAGE
+PHP_COVERAGE=false python3 "$coverage" coverage-php-unit success
+
+expect_failure python3 "$coverage" coverage-js success
+python3 "$coverage" coverage-js failure
+python3 "$coverage" coverage-js skipped
+echo '{"config":{"wooLocalCi":{"jsCoverage":true}}}' > package.json
+expect_failure python3 "$coverage" coverage-js success
+echo '{"config":{"wooLocalCi":{"jsCoverage":false}},"scripts":{"test:js":"vitest --coverage"}}' > package.json
+python3 "$coverage" coverage-js success
+echo '{"scripts":{"test:js":"vitest --coverage --coverage.reporter=text"}}' > package.json
+python3 "$coverage" coverage-js success
+echo '{"scripts":{"test:js":"vitest"}}' > package.json
+python3 "$coverage" coverage-js success
+for package_json in '{"config":null}' '{"config":{"wooLocalCi":true}}'; do
+    echo "$package_json" > package.json
+    if config_error=$(python3 "$coverage" coverage-js success 2>&1); then
+        echo "Malformed coverage config should fail the job." >&2
+        exit 1
+    fi
+    if [[ $config_error != '::error::package.json config'*' must be an object.' ]]; then
+        printf '%s\n' "$config_error" >&2
+        exit 1
+    fi
+done
+rm package.json
+
 # Run the actual reusable workflow's prepare step against both runner interfaces.
 awk '
     /^      - name: Setup Environment$/ { step = 1; next }

@@ -79,23 +79,12 @@ jobs:
         if: ${{ fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'].substituted != true && inputs.frontend && fromJSON(steps.config.outputs.json).capabilities.jsTests }}
         run: pnpm run test:js
 
-      - name: Upload JavaScript coverage report
-        if: ${{ !cancelled() && inputs.frontend && hashFiles('coverage/clover.xml') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Report JavaScript coverage
+        if: ${{ !cancelled() && inputs.frontend }}
+        uses: $/actions/report-coverage
         with:
-          name: coverage-js
-          path: coverage/
-          retention-days: 90
-
-      - name: JavaScript coverage summary
-        if: ${{ !cancelled() && inputs.frontend && hashFiles('coverage/clover.xml') != '' }}
-        run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import xml.etree.ElementTree as ET
-          m = ET.parse('coverage/clover.xml').getroot().find('project/metrics')
-          s, c = int(m.get('statements')), int(m.get('coveredstatements'))
-          print(f"JS line coverage: {c}/{s} ({100 * c / s:.1f}%)" if s else "JS line coverage: no statements")
-          PY
+          artifact: coverage-js
+          test-outcome: ${{ steps.tests.outcome }}
 
       - name: Report local CI
         if: ${{ always() && fromJSON(inputs.local-ci-decisions)['CI / JS Linting / JavaScript'] != null }}

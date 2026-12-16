@@ -282,6 +282,7 @@ jobs:
           fi
 
       - name: Run PHPUnit
+        id: tests
         env:
           COVERAGE_ARGS: ${{ matrix.coverage && '--coverage-clover coverage/clover.xml' || '' }}
         run: |
@@ -289,27 +290,17 @@ jobs:
           # shellcheck disable=SC2086 # COVERAGE_ARGS is a word list.
           composer run "$(jq -r .script <<< "$LEG")" -- $COVERAGE_ARGS
 
-      - name: Upload coverage report
-        if: always() && hashFiles('coverage/clover.xml') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Report coverage
+        if: always()
+        uses: $/actions/report-coverage
         with:
-          name: coverage-php-${{ inputs.suite }}
-          path: coverage/
-          retention-days: 90
-
-      - name: Coverage summary
-        if: always() && hashFiles('coverage/clover.xml') != ''
-        run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import xml.etree.ElementTree as ET
-          m = ET.parse('coverage/clover.xml').getroot().find('project/metrics')
-          s, c = int(m.get('statements')), int(m.get('coveredstatements'))
-          print(f"PHP line coverage: {c}/{s} ({100 * c / s:.1f}%)" if s else "PHP line coverage: no statements")
-          PY
+          artifact: coverage-php-${{ inputs.suite }}-${{ strategy.job-index }}
+          php-coverage: ${{ matrix.coverage }}
+          test-outcome: ${{ steps.tests.outcome }}
 
       # Extra runs that need their own process, such as a group that loads another plugin.
       - name: Run repository PHPUnit steps
-        if: hashFiles('bin/hooks/php-tests.sh') != ''
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' && hashFiles('bin/hooks/php-tests.sh') != '' }}
         env:
           SUITE: ${{ inputs.suite }}
         run: |

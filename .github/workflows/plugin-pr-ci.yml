@@ -136,6 +136,7 @@ jobs:
         contents: read
       outputs:
         json: ${{ steps.config.outputs.json }}
+        queue-e2e: ${{ steps.config.outcome == 'success' && !fromJSON(steps.config.outputs.json).pullRequests.privatePlugins && !fromJSON(steps.config.outputs.json).e2e.privatePlugins }}
         WC_VERSION: ${{ steps.extract-commit-values.outputs.WC_VERSION }}
         WP_VERSION: ${{ steps.extract-commit-values.outputs.WP_VERSION }}
         PHP_VERSION: ${{ steps.extract-commit-values.outputs.PHP_VERSION }}
@@ -260,11 +261,11 @@ jobs:
       if: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' }}
       uses: ./.github/workflows/plugin-build-zip.yml
 
-    # Queued commits run public E2E cases. Private E2E stays on trusted PRs.
+    # Private E2E setup can need credentials even when its private cases are excluded.
     e2e-tests:
       name: E2E tests
       needs: [changes, config, build_project]
-      if: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && (github.event_name == 'merge_group' || !fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository) }}
+      if: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && ((github.event_name == 'merge_group' && needs.config.outputs.queue-e2e == 'true') || (github.event_name == 'pull_request' && (!fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository))) }}
       permissions:
         contents: read
         actions: read
@@ -310,7 +311,7 @@ jobs:
             "php-tests": ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.phpunit }},
             "integration-tests": ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft == false) && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.integration && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name == github.repository }},
             "build_project": ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' }},
-            "e2e-tests": ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.e2e && (github.event_name == 'merge_group' || !fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository) }}
+            "e2e-tests": ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.e2e && ((github.event_name == 'merge_group' && needs.config.outputs.queue-e2e == 'true') || (github.event_name == 'pull_request' && (!fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository))) }}
           }
         # Checks that need private plugins (config.woo.pullRequests.privatePlugins) and are skipped
         # for fork pull requests; reviewers run them from a branch in this repository.

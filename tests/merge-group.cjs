@@ -1,5 +1,7 @@
 const assert = require( 'node:assert/strict' );
 const { test } = require( 'node:test' );
+const { readFileSync } = require( 'node:fs' );
+const { runInNewContext } = require( 'node:vm' );
 const { selectGroup, changelogMode, alreadyOnTarget } = require( '../actions/read-merge-group/queue.cjs' );
 
 const sha = ( char ) => char.repeat( 40 );
@@ -86,4 +88,23 @@ test( 'proves the missing prefix is reachable from the exact target and follows 
 	assert.equal( alreadyOnTarget( gh, repo, ref, groupBase, prefix ), true );
 	responses.set( `repos/${ repo }/compare/${ prefix }...${ tip }?per_page=1`, groupBase );
 	assert.equal( alreadyOnTarget( gh, repo, ref, groupBase, prefix ), false );
+} );
+
+test( 'merge-group E2E only schedules suites whose setup can run without private dependencies', () => {
+	const workflow = readFileSync( `${ __dirname }/../.github/workflows/plugin-pr-ci.yml`, 'utf8' );
+	const policy = workflow.match( /^        queue-e2e: \$\{\{ (.+) \}\}$/m )?.[ 1 ];
+	assert.ok( policy );
+	const select = ( prPrivatePlugins, e2ePrivatePlugins ) => runInNewContext( policy, {
+		fromJSON: JSON.parse,
+		steps: { config: { outcome: 'success', outputs: { json: JSON.stringify( {
+			pullRequests: { privatePlugins: prPrivatePlugins },
+			e2e: { privatePlugins: e2ePrivatePlugins },
+		} ) } } },
+	} );
+
+	assert.equal( select( false, false ), true );
+	assert.equal( select( true, true ), false );
+	assert.equal( select( true, false ), false );
+	assert.equal( select( false, true ), false );
+	assert.equal( workflow.match( /github.event_name == 'merge_group' && needs.config.outputs.queue-e2e == 'true'/g )?.length, 2 );
 } );

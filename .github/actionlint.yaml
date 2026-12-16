@@ -1,0 +1,8 @@
+# actionlint 1.7.12 predates the vulnerability-alerts permission.
+paths:
+  .github/workflows/plugin-audit.yml:
+    ignore:
+      - 'unknown permission scope "vulnerability-alerts"'
+  .github/workflows/plugin-cron-ci*.yml:
+    ignore:
+      - 'unknown permission scope "vulnerability-alerts"'

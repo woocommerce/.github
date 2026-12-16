@@ -9,6 +9,8 @@ on:
       - .github/workflows/validate-shared-pr-scripts.yml
       - actions/capture-qit-runtime/**
       - actions/check-changelog/**
+      - actions/check-trunk-results/**
+      - actions/clean-trunk-dependencies/**
       - actions/check-version/**
       - actions/check-zip-php-compatibility/**
       - actions/download-composer-dependencies/**
@@ -29,6 +31,7 @@ on:
       - tests/qit-runtime-versions.py
       - tests/release-tools.sh
       - tests/test-runner.cjs
+      - tests/trunk-ci.cjs
 
 permissions:
   contents: read
@@ -102,6 +105,8 @@ jobs:
         run: python3 tests/qit-runtime-versions.py
       - name: Test Cron downloads and QIT diagnostics
         run: bash tests/cron-failures.sh
+      - name: Test trunk CI
+        run: node --test tests/trunk-ci.cjs
       - name: Set up PHP ZIP extraction for QIT package tests
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:

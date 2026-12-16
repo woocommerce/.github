@@ -1,0 +1,16 @@
+name: Clean trunk dependencies
+description: Delete the current trunk cache and any caches left by completed trunk run attempts.
+
+inputs:
+  cache-key:
+    description: Broker cache key, when the download job reported one.
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CLEAN_DEPENDENCIES: ${{ github.action_path }}/clean.sh
+        DEPENDENCIES_CACHE_KEY: ${{ inputs.cache-key }}
+      run: bash "$CLEAN_DEPENDENCIES"

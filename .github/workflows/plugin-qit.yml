@@ -259,6 +259,9 @@ jobs:
                   (select(.status != "success") | .test_summary // empty),
                   (.test_package_selection | objects | select(.coverage == "fallback") |
                     "\(.id) was not written for this WooCommerce version, so this result does not verify it"),
+                  (.test_package_selection | objects |
+                    select(.coverage == "unknown" and (.reason | IN("version_not_resolved", "no_published_versions"))) |
+                    "QIT could not check whether \(.id // "the test package") covers this WooCommerce version, so this result does not verify it"),
                   (.ctrf_json | json_object | .results | json_object | .tests[]? | objects |
                     select(.status == "failed") | [.suite, .name] | map(. // empty) | join(" › ")),
                   (.test_result_json | json_object | .findings[]? | objects |
@@ -615,19 +618,24 @@ jobs:
               echo "exitcode=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
               if [[ -f "$QIT_HOME/last-run.json" ]]; then mv "$QIT_HOME/last-run.json" "$QIT_HOME/woo-e2e.json"; fi
               # A WooCommerce version without its own core E2E package (e.g. a beta) runs a
-              # mismatched package, so its result says nothing about the extension; flag it.
-              # `unknown` for these two reasons is when QIT could not check and also fell back.
-              if jq -e '.test_package_selection | objects |
-                  .coverage == "fallback" or (.reason | IN("no_published_versions", "version_not_resolved"))' \
-                  "$QIT_HOME/woo-e2e.json" > /dev/null 2>&1; then
-                # Stable cannot be retried on stable. Right after a release, wordpress.org can serve a
-                # stable that QIT has no package for yet: warn, and let this result decide.
-                if [[ $WC_VERSION_ARG == stable ]]; then
-                  echo "stalepackage=true" >> "$GITHUB_OUTPUT"
-                else
-                  echo "nopackage=true" >> "$GITHUB_OUTPUT"
-                fi
-              fi
+              # mismatched package, so its result says nothing about the extension; flag it. QIT also
+              # runs a mismatched package when it cannot tell which version a name such as `rc` stands
+              # for (`version_not_resolved`). Other `unknown` reasons, such as an environment that
+              # never started, say nothing about the package.
+              case $(jq -r '.test_package_selection | objects | "\(.coverage) \(.reason)"' "$QIT_HOME/woo-e2e.json" 2>/dev/null) in
+                'fallback '*|'unknown version_not_resolved')
+                  # Stable cannot be retried on stable. Right after a release, wordpress.org can serve a
+                  # stable that QIT has no package for yet: warn, and let this result decide.
+                  if [[ $WC_VERSION_ARG == stable ]]; then
+                    echo "stalepackage=true" >> "$GITHUB_OUTPUT"
+                  else
+                    echo "nopackage=true" >> "$GITHUB_OUTPUT"
+                  fi
+                  ;;
+                # The QIT Manager does not say which versions have a package. A rerun on stable would ask
+                # the same Manager: warn, and let this result decide.
+                'unknown no_published_versions') echo "unverifiedpackage=true" >> "$GITHUB_OUTPUT" ;;
+              esac
 
           - name: Record Woo E2E runtime
             if: ${{ !cancelled() && inputs.record-runtime-versions && steps.run-woo-e2e-tests.outputs.exitcode != '' }}
@@ -636,7 +644,8 @@ jobs:
             with:
               check: woo-e2e
 
-          # Judge the extension on stable WooCommerce, which always has a matching package.
+          # Judge the extension on stable WooCommerce instead. Right after a release, stable can lack
+          # a matching package too; the Echo step then warns.
           - name: Run WC E2E Tests on stable WooCommerce
             id: run-woo-e2e-stable-tests
             if: ${{ !cancelled() && steps.run-woo-e2e-tests.outputs.nopackage == 'true' && env.WC_VERSION_ARG != 'stable' }}
@@ -658,6 +667,10 @@ jobs:
                 > ${{ github.workspace }}/qit-results/qit-woo-e2e-stable-results.txt
               echo "exitcode=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
               if [[ -f "$QIT_HOME/last-run.json" ]]; then mv "$QIT_HOME/last-run.json" "$QIT_HOME/woo-e2e-stable.json"; fi
+              case $(jq -r '.test_package_selection | objects | "\(.coverage) \(.reason)"' "$QIT_HOME/woo-e2e-stable.json" 2>/dev/null) in
+                'fallback '*|'unknown version_not_resolved') echo "stalepackage=true" >> "$GITHUB_OUTPUT" ;;
+                'unknown no_published_versions') echo "unverifiedpackage=true" >> "$GITHUB_OUTPUT" ;;
+              esac
 
           - name: Record Woo E2E stable retry runtime
             if: ${{ !cancelled() && inputs.record-runtime-versions && steps.run-woo-e2e-stable-tests.outputs.exitcode != '' }}
@@ -669,18 +682,42 @@ jobs:
           - name: Echo WC E2E results
             if: ${{ !cancelled() && inputs.test-woo-e2e == 'true' && steps.run-woo-e2e-tests.outputs.exitcode != '' }}
             run: |
+              # Why a run's test package did not verify the WooCommerce it ran on.
+              unverified() { # last-run file, WooCommerce asked for, reason if the file gives none
+                local package reason
+                package=$(jq -r '.test_package_selection | objects | .id | strings' "$1" 2>/dev/null || true)
+                package=${package:-the test package}
+                reason=$(jq -r '.test_package_selection | objects | .reason | strings' "$1" 2>/dev/null || true)
+                case ${reason:-$3} in
+                  version_not_resolved) echo "QIT could not tell which WooCommerce version '$2' stands for, so it ran $package, which may not cover it." ;;
+                  no_published_versions) echo "QIT could not check whether $package covers WooCommerce $2." ;;
+                  *)
+                    if [ "$2" = stable ]; then
+                      echo "QIT ran $package, which was not written for the stable WooCommerce that was installed. QIT may not have a package for a release this new yet."
+                    else
+                      echo "QIT ran $package, which was not written for WooCommerce $2."
+                    fi
+                    ;;
+                esac
+              }
               cat ${{ github.workspace }}/qit-results/qit-woo-e2e-results.txt
               if [ "${{ steps.run-woo-e2e-tests.outputs.nopackage }}" = 'true' ]; then
-                package=$(jq -r '.test_package_selection.id // "A different test package"' "$QIT_HOME/woo-e2e.json")
-                echo "::warning title=QIT Woo E2E not verified on the requested WooCommerce::$package was not written for WooCommerce $WC_VERSION_ARG. The result on stable WooCommerce decides this check."
+                echo "::warning title=QIT Woo E2E not verified on the requested WooCommerce::$(unverified "$QIT_HOME/woo-e2e.json" "$WC_VERSION_ARG") The result on stable WooCommerce decides this check."
                 if [ -f ${{ github.workspace }}/qit-results/qit-woo-e2e-stable-results.txt ]; then
                   cat ${{ github.workspace }}/qit-results/qit-woo-e2e-stable-results.txt
+                fi
+                if [ "${{ steps.run-woo-e2e-stable-tests.outputs.stalepackage }}" = 'true' ] || [ "${{ steps.run-woo-e2e-stable-tests.outputs.unverifiedpackage }}" = 'true' ]; then
+                  reason=
+                  if [ "${{ steps.run-woo-e2e-stable-tests.outputs.unverifiedpackage }}" = 'true' ]; then reason=no_published_versions; fi
+                  echo "::warning title=QIT Woo E2E not verified on stable WooCommerce either::$(unverified "$QIT_HOME/woo-e2e-stable.json" stable "$reason") The stable result still decides this check."
                 fi
                 exit ${{ steps.run-woo-e2e-stable-tests.outputs.exitcode || '1' }}
               fi
               if [ "${{ steps.run-woo-e2e-tests.outputs.stalepackage }}" = 'true' ]; then
-                package=$(jq -r '.test_package_selection.id // "A different test package"' "$QIT_HOME/woo-e2e.json")
-                echo "::warning title=QIT Woo E2E package older than stable WooCommerce::$package was not written for the stable WooCommerce that was installed, which QIT has no package for yet. This result still decides this check."
+                echo "::warning title=QIT Woo E2E not verified on stable WooCommerce::$(unverified "$QIT_HOME/woo-e2e.json" stable) This result still decides this check."
+              fi
+              if [ "${{ steps.run-woo-e2e-tests.outputs.unverifiedpackage }}" = 'true' ]; then
+                echo "::warning title=QIT Woo E2E coverage not verified::$(unverified "$QIT_HOME/woo-e2e.json" "$WC_VERSION_ARG" no_published_versions) This result still decides this check."
               fi
               exit ${{ steps.run-woo-e2e-tests.outputs.exitcode || '1' }}
 
@@ -780,6 +817,15 @@ jobs:
                       return ''
                   return ' — no QIT record. Verify registration before resubmitting.'
 
+              # A Woo E2E result that no matching test package verified says so.
+              def coverage_note(step):
+                  outputs = steps.get(step, {}).get('outputs', {})
+                  if outputs.get('stalepackage') == 'true':
+                      return '; stable WooCommerce not verified (no matching test package)'
+                  if outputs.get('unverifiedpackage') == 'true':
+                      return '; coverage not verified (QIT could not check the test package)'
+                  return ''
+
               # Exit 3 is also used for warnings with findings. Only the saved record can waive it.
               fuzz_not_applicable = False
               if steps.get('run-api-fuzz-test', {}).get('outputs', {}).get('exitcode') == '3':
@@ -827,8 +873,10 @@ jobs:
                           stable = steps.get('run-woo-e2e-stable-tests', {}).get('outputs', {}).get('exitcode', '')
                           if stable == '0':
                               result = 'passed on stable WooCommerce; requested version not verified (no matching test package)'
+                              result += coverage_note('run-woo-e2e-stable-tests')
                           else:
                               result = 'failed on stable WooCommerce (exit ' + (stable or 'none') + '); requested version not verified (no matching test package)'
+                              result += coverage_note('run-woo-e2e-stable-tests')
                               if stable:
                                   result += registration_hint('woo-e2e-stable')
                               failed = True
@@ -837,10 +885,11 @@ jobs:
                           if result == 'submitted':
                               with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
                                   print('submitted=true', file=output)
+                          result += coverage_note(step)
                       elif check == 'api-fuzz' and code == '3' and fuzz_not_applicable:
                           result = 'skipped (not applicable)'
                       else:
-                          result = 'failed (exit ' + code + ')'
+                          result = 'failed (exit ' + code + ')' + coverage_note(step)
                           name = 'php-compatibility' if check == 'phpcompatibility' else check
                           result += registration_hint(name)
                           failed = True

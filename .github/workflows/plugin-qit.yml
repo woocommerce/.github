@@ -682,11 +682,15 @@ jobs:
           - name: Echo WC E2E results
             if: ${{ !cancelled() && inputs.test-woo-e2e == 'true' && steps.run-woo-e2e-tests.outputs.exitcode != '' }}
             run: |
+              # Package ids come from the QIT Manager. Only a plain reference goes into a workflow command.
+              package_id() {
+                jq -r --arg default "$2" '(.test_package_selection | objects | .id | strings |
+                  select(test("\\A[A-Za-z0-9_./@:-]{1,100}\\z"))) // $default' "$1" 2>/dev/null || echo "$2"
+              }
               # Why a run's test package did not verify the WooCommerce it ran on.
               unverified() { # last-run file, WooCommerce asked for, reason if the file gives none
                 local package reason
-                package=$(jq -r '.test_package_selection | objects | .id | strings' "$1" 2>/dev/null || true)
-                package=${package:-the test package}
+                package=$(package_id "$1" "the test package")
                 reason=$(jq -r '.test_package_selection | objects | .reason | strings' "$1" 2>/dev/null || true)
                 case ${reason:-$3} in
                   version_not_resolved) echo "QIT could not tell which WooCommerce version '$2' stands for, so it ran $package, which may not cover it." ;;

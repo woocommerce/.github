@@ -247,6 +247,14 @@ expect_warnings 2
 # The stable rerun did not run: the check fails.
 run_echo '{"run-woo-e2e-tests":{"outputs":{"exitcode":"0","nopackage":"true"}}}' 10.9.4
 [[ $status == 1 ]] || exit 1
+# A package id that is not a plain reference stays out of the workflow command.
+for id in 'woocommerce/core-e2e-tests:11.1\n::error::injected' 'woocommerce/core-e2e-tests:11.1\n' 'woocommerce/core-e2e-tests:11.1%0A::error::injected'; do
+    jq -n --arg id "$id" '{test_package_selection: {id: ($id | gsub("\\\\n"; "\n")), coverage: "unknown", reason: "no_published_versions"}}' \
+        > "$QIT_HOME/woo-e2e.json"
+    run_echo '{"run-woo-e2e-tests":{"outputs":{"exitcode":"0","unverifiedpackage":"true"}}}' 10.9.4
+    expect_log '::warning title=QIT Woo E2E coverage not verified::QIT could not check whether the test package covers WooCommerce 10.9.4. This result still decides this check.'
+    if grep -q '^::error::' echo.log; then exit 1; fi
+done
 cat > composer <<'MOCK'
 #!/usr/bin/env bash
 set -eu

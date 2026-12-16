@@ -1,6 +1,6 @@
 const assert = require( 'node:assert/strict' );
 const { test } = require( 'node:test' );
-const { selectGroup, changelogMode } = require( '../actions/read-merge-group/queue.cjs' );
+const { selectGroup, changelogMode, alreadyOnTarget } = require( '../actions/read-merge-group/queue.cjs' );
 
 const sha = ( char ) => char.repeat( 40 );
 const repo = 'woocommerce/plugin';
@@ -57,4 +57,33 @@ test( 'honors waivers per entry and only exempts release branches in the caller 
 	};
 	assert.deepEqual( entries.map( ( item ) => changelogMode( item, readLabels ) ), [ 'optional', 'require', 'skip', 'skip' ] );
 	assert.equal( entries[ 0 ].release, false );
+} );
+
+test( 'keeps the active suffix when its missing prefix is already on the target branch', () => {
+	const queue = [ entry( 2, 'b', 'c' ), entry( 3, 'c', 'd' ) ];
+	const isMergedPrefix = ( base, commit ) => base === sha( 'a' ) && commit === sha( 'b' );
+	assert.deepEqual( selectGroup( queue, event( 'a', 'd' ), repo, isMergedPrefix ).map( ( item ) => item.number ), [ 2, 3 ] );
+	assert.throws( () => selectGroup( queue, event( 'a', 'e' ), repo, () => true ), /resolve the queued pull requests/ );
+	assert.throws( () => selectGroup( queue, event( 'a', 'd' ), repo, () => false ), /resolve the queued pull requests/ );
+} );
+
+test( 'proves the missing prefix is reachable from the exact target and follows the event base', () => {
+	const groupBase = sha( 'a' );
+	const prefix = sha( 'b' );
+	const tip = sha( 'c' );
+	const ref = 'refs/heads/release/next';
+	const responses = new Map( [
+		[ `repos/${ repo }/git/ref/heads/release/next`, JSON.stringify( {
+			ref, object: { type: 'commit', sha: tip },
+		} ) ],
+		[ `repos/${ repo }/compare/${ prefix }...${ tip }?per_page=1`, prefix ],
+		[ `repos/${ repo }/compare/${ groupBase }...${ prefix }?per_page=1`, groupBase ],
+	] );
+	const gh = ( [ route ] ) => {
+		assert.ok( responses.has( route ), route );
+		return responses.get( route );
+	};
+	assert.equal( alreadyOnTarget( gh, repo, ref, groupBase, prefix ), true );
+	responses.set( `repos/${ repo }/compare/${ prefix }...${ tip }?per_page=1`, groupBase );
+	assert.equal( alreadyOnTarget( gh, repo, ref, groupBase, prefix ), false );
 } );

@@ -54,7 +54,7 @@ runs:
         for file in woo-config.sh woo-config.schema.json; do
           gh api \
             --method GET \
-            -H "Accept: application/vnd.github.raw+json" \
+            -H "Accept: application/vnd.github.raw" \
             "repos/woocommerce/woocommerce/contents/$base_path/$file" \
             -f ref="$WOO_CONFIG_REF" \
             > "$directory/$file"

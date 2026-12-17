@@ -44,15 +44,20 @@ runs:
     - name: Read config.woo
       id: config
       shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WOO_CONFIG_REF: 7321a3101b540e229e4092bb750ac24c59c70b6f
       run: |
         directory=$(mktemp -d "$RUNNER_TEMP/woo-config.XXXXXX")
-        # Use one reviewed WooCommerce trunk commit for both files before merging a pin update.
-        base_url=https://raw.githubusercontent.com/woocommerce/woocommerce/7321a3101b540e229e4092bb750ac24c59c70b6f/packages/js/extension-tooling/bin
+        base_path=packages/js/extension-tooling/bin
+      
         for file in woo-config.sh woo-config.schema.json; do
           curl --fail --silent --show-error --proto '=https' \
             --connect-timeout 10 --max-time 30 --retry 3 \
-            --output "$directory/$file" "$base_url/$file"
+            --output "$directory/$file" \
+            "https://raw.githubusercontent.com/woocommerce/woocommerce/$WOO_CONFIG_REF/$base_path/$file"
         done
+      
         reader="$directory/woo-config.sh"
         bash "$reader" --github-output
         printf 'reader=%s\n' "$reader" >> "$GITHUB_OUTPUT"

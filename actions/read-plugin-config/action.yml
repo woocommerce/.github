@@ -52,12 +52,10 @@ runs:
         base_path=packages/js/extension-tooling/bin
       
         for file in woo-config.sh woo-config.schema.json; do
-          gh api \
-            --method GET \
-            -H "Accept: application/vnd.github.raw" \
-            "repos/woocommerce/woocommerce/contents/$base_path/$file" \
-            -f ref="$WOO_CONFIG_REF" \
-            > "$directory/$file"
+          curl --fail --silent --show-error --proto '=https' \
+            --connect-timeout 10 --max-time 30 --retry 3 \
+            --output "$directory/$file" \
+            "https://raw.githubusercontent.com/woocommerce/woocommerce/$WOO_CONFIG_REF/$base_path/$file"
         done
       
         reader="$directory/woo-config.sh"

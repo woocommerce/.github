@@ -1,0 +1,29 @@
+name: Read merge group
+description: Identify the pull requests that make up the exact queued changes.
+
+inputs:
+  github-token:
+    description: Token with read access to the caller's repository and pull requests.
+    default: ${{ github.token }}
+  changelog-labels:
+    description: Read live changelog waivers for each queued pull request.
+    default: 'false'
+
+outputs:
+  entries:
+    description: Ordered pull request numbers, base and head SHAs, and exemption metadata.
+    value: ${{ steps.group.outputs.entries }}
+  check-changelog:
+    description: Whether any pull request needs changelog validation.
+    value: ${{ steps.group.outputs.check-changelog }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve queued pull requests
+      id: group
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        READ_CHANGELOG_LABELS: ${{ inputs.changelog-labels }}
+      run: node "$GITHUB_ACTION_PATH/queue.cjs"

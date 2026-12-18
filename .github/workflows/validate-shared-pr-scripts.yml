@@ -67,6 +67,10 @@ jobs:
           test "$BASELINE" = false:false
       - name: Test the shared validators
         run: bash tests/pr-validation.sh
+      - name: Test queued pull request validation
+        run: |
+          node --test tests/merge-group.cjs
+          bash tests/merge-group.sh
       - name: Test local CI receipt verification
         run: node --test tests/local-ci-receipts.cjs
       - name: Look up receipts without a local CI config

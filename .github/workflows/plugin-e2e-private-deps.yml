@@ -144,7 +144,7 @@ jobs:
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
 
-      # After the dependency install, so install scripts never see the private plugins.
+      # After the dependency install, so install scripts run before the private plugins are unpacked.
       - name: Unpack private plugins
         if: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins }}
         uses: $/actions/unpack-private-dependencies

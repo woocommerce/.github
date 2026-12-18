@@ -228,9 +228,9 @@ jobs:
         php-version: ${{ needs.config.outputs.PHP_VERSION }}
 
     # config.woo.pullRequests.privatePlugins: the suite needs its plugins in every run, so
-    # same-repository pull requests download them and fork pull requests skip it with a warning
-    # below. This workflow downloads only WordPress.org plugins: private ones need the broker,
-    # through plugin-pr-ci-private-deps.yml.
+    # fork pull requests skip it with a warning below. This workflow downloads only
+    # WordPress.org plugins: a run that needs a private one fails, use
+    # plugin-pr-ci-private-deps.yml.
     integration-tests:
       name: PHP integration
       needs: [changes, config]
@@ -334,7 +334,7 @@ jobs:
             }
             for (const [job, skipped] of Object.entries(JSON.parse(process.env.CI_FORK_SKIPPED))) {
               if (skipped) {
-                console.log(`::warning title=Skipped for fork PR::${job} needs private plugin downloads, which fork PRs cannot access. Run it from a branch in this repository before merging.`);
+                console.log(`::warning title=Skipped for fork PR::${job} needs private plugins: use plugin-pr-ci-private-deps.yml.`);
               }
             }
             if (process.env.CI_DRAFT === 'true') {

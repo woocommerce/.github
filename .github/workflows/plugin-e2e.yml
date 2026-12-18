@@ -42,8 +42,8 @@ on:
       php-version:
         type: string
         default: ''
-      # Specs tagged @integration run only for trusted callers. With config.woo.e2e.privatePlugins
-      # they need the broker: a trusted run fails here, use plugin-e2e-private-deps.yml.
+      # Without config.woo.e2e.privatePlugins, specs tagged @integration always run. With it,
+      # untrusted runs skip them and trusted runs fail: use the -private-deps workflows.
       trusted-plugins:
         type: boolean
         default: false
@@ -92,7 +92,7 @@ jobs:
       - name: Require the broker for private plugins
         if: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins }}
         run: |
-          echo "::error::config.woo.e2e.privatePlugins needs the private dependencies broker: use plugin-e2e-private-deps.yml."
+          echo "::error::config.woo.e2e.privatePlugins needs the private dependencies broker: use the -private-deps variant of the calling workflow (e.g. plugin-pr-ci-private-deps.yml), see the README."
           exit 1
 
       - name: Checkout repository

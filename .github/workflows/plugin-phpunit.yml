@@ -124,40 +124,28 @@ jobs:
 
     steps:
 
-      - name: Download private plugins
+      # Only WordPress.org plugins download here: release and all-plugins ones need the broker.
+      - name: Require WordPress.org plugins
         if: ${{ inputs.trusted-plugins && toJSON(fromJSON(needs.config.outputs.json).privatePlugins) != '[]' }}
         env:
           SUITE: ${{ inputs.suite }}
           PLUGINS: ${{ toJSON(fromJSON(needs.config.outputs.json).privatePlugins) }}
         run: |
-          plugins_dir="$RUNNER_TEMP/plugins"
-          mkdir -p "$plugins_dir" "$RUNNER_TEMP/plugin-zips"
-          echo "WOO_PRIVATE_PLUGINS_DIR=$plugins_dir" >> "$GITHUB_ENV"
-          while IFS= read -r plugin; do
-            slug=$(jq -er '.slug | select(test("^[a-z0-9]+(-[a-z0-9]+)*$"))' <<< "$plugin")
-            zip="$RUNNER_TEMP/plugin-zips/$slug.zip"
-            source=$(jq -r .source <<< "$plugin")
-            if [[ "$source" != wordpress.org ]]; then
-              echo "::error::$slug comes from a private repository: use plugin-phpunit-private-deps.yml."
-              exit 1
-            fi
-            # Legs pin release plugins only (config.woo.phpunit.legs[].plugins).
-            if [[ -n $(jq -r --arg slug "$slug" '.pluginVersions[$slug] // ""' <<< "$LEG") ]]; then
-              echo "::error::$slug: a leg can pin only release plugins."
-              exit 1
-            fi
-            curl --fail --silent --show-error --location --proto '=https' --output "$zip" "https://downloads.wordpress.org/plugin/$slug.latest-stable.zip"
-            unzip -q "$zip" -d "$plugins_dir"
-            test -f "$plugins_dir/$slug/$slug.php"
-            if [[ $(jq -r .hookOnly <<< "$plugin") != true ]]; then
-              dir_env=$(jq -r .dirEnv <<< "$plugin")
-              require_env=$(jq -r .requireEnv <<< "$plugin")
-              [[ -z "$dir_env" ]] || echo "$dir_env=$plugins_dir/$slug" >> "$GITHUB_ENV"
-              # Makes the tests that need the plugin fail, not skip, when it did not load.
-              [[ -z "$require_env" ]] || echo "$require_env=1" >> "$GITHUB_ENV"
-            fi
-            echo "Downloaded $slug."
-          done < <(jq -c --arg suite "$SUITE" '.[] | select(.suites | index($suite))' <<< "$PLUGINS")
+          slug=$(jq -r --arg suite "$SUITE" 'first(.[] | select((.suites | index($suite)) and .source != "wordpress.org") | .slug) // ""' <<< "$PLUGINS")
+          if [[ -n "$slug" ]]; then
+            echo "::error::$slug comes from a private repository: use the -private-deps variant of the calling workflow (e.g. plugin-pr-ci-private-deps.yml), see the README."
+            exit 1
+          fi
+
+      # Before checkout, as plugin-phpunit-private-deps.yml unpacks them. With no cache key the
+      # action downloads the WordPress.org plugins.
+      - name: Download private plugins
+        if: ${{ inputs.trusted-plugins && toJSON(fromJSON(needs.config.outputs.json).privatePlugins) != '[]' }}
+        uses: $/actions/unpack-private-dependencies
+        with:
+          suite: ${{ inputs.suite }}
+          plugins: ${{ toJSON(fromJSON(needs.config.outputs.json).privatePlugins) }}
+          versions: ${{ toJSON(matrix.pluginVersions) }}
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

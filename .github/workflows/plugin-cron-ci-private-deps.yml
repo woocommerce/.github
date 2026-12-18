@@ -6,7 +6,7 @@ name: Cron CI
 # caller keeps the schedule.
 #
 # Like plugin-cron-ci.yml, except that PHPStan's private stubs and the private plugins of PHPUnit,
-# the integration suite and E2E come from the private dependencies broker instead of ORG_DOWNLOADS,
+# the integration suite and E2E come from the private dependencies broker,
 # through plugin-phpstan-private-deps.yml, plugin-phpunit-private-deps.yml and
 # plugin-e2e-private-deps.yml. They must be in the caller's .github/a8c-apps.json, including the
 # versions the scheduled legs pin. The README's plugin-pr-ci-private-deps.yml section has the setup.

@@ -131,15 +131,22 @@ jobs:
           SUITE: ${{ inputs.suite }}
           PLUGINS: ${{ toJSON(fromJSON(needs.config.outputs.json).privatePlugins) }}
         run: |
-          slug=$(jq -r --arg suite "$SUITE" 'first(.[] | select((.suites | index($suite)) and .source != "wordpress.org") | .slug) // ""' <<< "$PLUGINS")
-          if [[ -n "$slug" ]]; then
-            echo "::error::$slug comes from a private repository: use the -private-deps variant of the calling workflow (e.g. plugin-pr-ci-private-deps.yml), see the README."
-            exit 1
-          fi
+          read -r slug source < <(jq -r --arg suite "$SUITE" 'first(.[] | select((.suites | index($suite)) and .source != "wordpress.org") | "\(.slug) \(.source)") // ""' <<< "$PLUGINS")
+          case $source in
+            '') ;;
+            release | all-plugins)
+              echo "::error::$slug comes from a private repository: use the -private-deps variant of the calling workflow (e.g. plugin-pr-ci-private-deps.yml), see the README."
+              exit 1
+              ;;
+            *)
+              echo "::error::Unknown source for $slug."
+              exit 1
+              ;;
+          esac
 
       # Before checkout, as plugin-phpunit-private-deps.yml unpacks them. With no cache key the
       # action downloads the WordPress.org plugins.
-      - name: Download private plugins
+      - name: Download WordPress.org plugins
         if: ${{ inputs.trusted-plugins && toJSON(fromJSON(needs.config.outputs.json).privatePlugins) != '[]' }}
         uses: $/actions/unpack-private-dependencies
         with:

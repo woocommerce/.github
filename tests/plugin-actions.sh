@@ -38,7 +38,7 @@ cmp example/example.php plugins/example/example.php
 cd - > /dev/null
 cp "$fixture/plugin-zips/example.zip" "$output"
 
-# Plain PHPUnit: release and all-plugins plugins fail the leg, and WordPress.org plugins download
+# Plain PHPUnit: release, all-plugins and unknown-source plugins fail the leg, and WordPress.org plugins download
 # through the action with no cache key, which rejects a pinned version.
 cd "$fixture"
 awk '
@@ -55,6 +55,11 @@ if SUITE=unit PLUGINS="$plugins" bash -e require-wporg.sh > log; then
     exit 1
 fi
 grep -Fq '::error::release-plugin comes from a private repository: use the -private-deps variant' log
+if SUITE=unit PLUGINS='[{"slug":"odd-plugin","source":"elsewhere","suites":["unit"]}]' bash -e require-wporg.sh > log; then
+    echo 'Expected plain PHPUnit to reject an unknown source.' >&2
+    exit 1
+fi
+grep -Fqx '::error::Unknown source for odd-plugin.' log
 
 mkdir -p wporg-plugin fake-bin
 echo '<?php' > wporg-plugin/wporg-plugin.php

@@ -110,6 +110,8 @@ class GuardTest(unittest.TestCase):
             self.assertNotEqual(self.check(), 0)
         self.pr["head"]["repo"] = None
         self.assertNotEqual(self.check(), 0)
+        self.pr["head"]["repo"] = self.pr["base"]["repo"] = {"id": None}
+        self.assertNotEqual(self.check(), 0)
         self.assertFalse(self.writes)
 
     def test_unstable_base_fails_without_writes(self):

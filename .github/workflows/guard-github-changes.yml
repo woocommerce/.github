@@ -5,21 +5,19 @@ on:
   # this repository so it gets exactly the same ruleset check as its peers.
   pull_request_target:
     branches-ignore: ['**']
+  # The queue needs a workflow result, but the PR was checked before admission.
   merge_group:
 
 permissions: {}
 
 jobs:
-  # Admission requires the individual PR checks. The group has no single PR
-  # author, but GitHub still needs a workflow result for its temporary commit.
-  queue:
-    if: github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo 'The repository configuration policy applies to individual pull requests before queue admission.'
-
   check:
-    if: github.event_name == 'pull_request_target'
+    # Skip known same-repository PRs before runner assignment. Missing IDs
+    # must reach the check so that incomplete metadata cannot grant an exemption.
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      (!github.event.pull_request.head.repo.id ||
+       github.event.pull_request.head.repo.id != github.event.pull_request.base.repo.id)
     permissions:
       pull-requests: write
     concurrency: guard-github-changes-${{ github.event.pull_request.number }}
@@ -40,8 +38,8 @@ jobs:
           with open(os.environ["GITHUB_EVENT_PATH"]) as event:
               pr = json.load(event)["pull_request"]
 
-          if not pr["head"]["repo"]:
-              raise SystemExit("The source repository is unavailable. Review manually.")
+          if any(not (pr[side]["repo"] or {}).get("id") for side in ("head", "base")):
+              raise SystemExit("Cannot verify the source and base repositories. Review manually.")
           if pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"]:
               raise SystemExit(0)
 

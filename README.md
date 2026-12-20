@@ -10,7 +10,7 @@ For fork PRs from authors without write access, the workflow checks the root `.g
 
 On a confirmed violation the workflow explains the policy, closes the PR and fails the check, even in Evaluate mode. Incomplete results fail the check without closing the PR. GitHub runs the check on open, reopen and new commits. Retargeting alone does not trigger it.
 
-On branches with a [merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), the required PR check controls admission. The `merge_group` job reports success for the combined commit without write permissions. It does not repeat the author check or close PRs.
+The workflow skips its only job before runner assignment for same-repository PRs and `merge_group` events. On branches with a [merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), the required PR check controls admission. The `merge_group` trigger lets GitHub record a skipped check for the combined commit. Fork PRs still need a runner to look up the author’s permissions.
 
 ## Caller contracts
 

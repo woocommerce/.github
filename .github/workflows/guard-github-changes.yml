@@ -25,6 +25,8 @@ jobs:
           with open(os.environ["GITHUB_EVENT_PATH"]) as event:
               pr = json.load(event)["pull_request"]
 
+          if not pr["head"]["repo"]:
+              raise SystemExit("The source repository is unavailable. Review manually.")
           if pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"]:
               raise SystemExit(0)
 
@@ -36,7 +38,10 @@ jobs:
               command = ["gh", "api", f"repos/{repo}/{endpoint}", "--method", method]
               for key, value in fields.items():
                   command.extend(["-f", f"{key}={value}"])
-              return json.loads(subprocess.check_output(command))
+              try:
+                  return json.loads(subprocess.check_output(command))
+              except subprocess.CalledProcessError:
+                  raise SystemExit(f"GitHub API request failed ({method} {endpoint}). Review manually.")
 
           author = quote(pr["user"]["login"], safe="")
           access = api(f"collaborators/{author}/permission")
@@ -60,9 +65,10 @@ jobs:
               return current
 
           def protected(file):
-              if file["filename"].startswith(".github/"):
-                  return True
-              return file["status"] == "renamed" and file["previous_filename"].startswith(".github/")
+              paths = [file["filename"]]
+              if file["status"] == "renamed":
+                  paths.append(file["previous_filename"])
+              return any(name.split("/", 1)[0] == ".github" for name in paths)
 
           snapshot = current_pr()
           count = snapshot["changed_files"]

@@ -20,6 +20,7 @@ class GuardTest(unittest.TestCase):
             "base": {"repo": {"id": 1}, "ref": "trunk", "sha": "base"},
         }
         self.permission = "read"
+        self.author_id = 12
         self.files = [{"filename": ".github/workflows/build.yml", "status": "modified"}]
         self.count = None
         self.writes = []
@@ -30,7 +31,7 @@ class GuardTest(unittest.TestCase):
             self.writes.append((method, url, args[-1]))
             return "{}"
         if url == "repos/org/project/collaborators/author/permission":
-            return json.dumps({"permission": self.permission, "user": self.pr["user"]})
+            return json.dumps({"permission": self.permission, "user": {"id": self.author_id}})
         if url == "repos/org/project/pulls/42":
             count = len(self.files) if self.count is None else self.count
             return json.dumps(dict(self.pr, changed_files=count))
@@ -42,8 +43,12 @@ class GuardTest(unittest.TestCase):
     def check(self, close="true"):
         event = json.dumps({"pull_request": self.pr, "sender": {"login": "maintainer"}})
         env = {"GITHUB_EVENT_PATH": "event.json", "GITHUB_REPOSITORY": "org/project", "CLOSE_PRS": close}
-        with patch.dict(os.environ, env), patch("builtins.open", mock_open(read_data=event)), \
-                patch.object(subprocess, "check_output", side_effect=self.github), self.assertRaises(SystemExit) as exit:
+        with (
+            patch.dict(os.environ, env),
+            patch("builtins.open", mock_open(read_data=event)),
+            patch.object(subprocess, "check_output", side_effect=self.github),
+            self.assertRaises(SystemExit) as exit,
+        ):
             exec(SCRIPT, {})
         return exit.exception.code
 
@@ -65,6 +70,8 @@ class GuardTest(unittest.TestCase):
             {"filename": ".github/actions/setup/action.yml", "status": "added"},
             {"filename": ".github/a", "status": "renamed", "previous_filename": "a"},
             {"filename": "a", "status": "renamed", "previous_filename": ".github/a"},
+            {"filename": ".github", "status": "added"},
+            {"filename": "a", "status": "renamed", "previous_filename": ".github"},
         ):
             self.writes.clear()
             self.files = [{"filename": str(i), "status": "modified"} for i in range(100)] + [change]
@@ -75,11 +82,20 @@ class GuardTest(unittest.TestCase):
             self.assertEqual(close, ("PATCH", "repos/org/project/pulls/42", "state=closed"))
 
     def test_block_without_writing(self):
-        self.assertNotEqual(self.check(close=""), 0)
+        for setting in ("", "false", "1"):
+            self.assertNotEqual(self.check(close=setting), 0)
         for self.count in (2, 3001):
             self.assertNotEqual(self.check(), 0)
         self.permission = "unknown"
         self.count = None
+        self.assertNotEqual(self.check(), 0)
+        self.permission = "write"
+        self.author_id = 99
+        self.assertNotEqual(self.check(), 0)
+        self.assertFalse(self.writes)
+
+    def test_closed_pr_is_left_alone(self):
+        self.pr["state"] = "closed"
         self.assertNotEqual(self.check(), 0)
         self.assertFalse(self.writes)
 

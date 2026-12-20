@@ -208,7 +208,7 @@ jobs:
     # Deletes this run's private dependencies cache once the suites are done, whatever happened to
     # them, and any that earlier runs left behind. Without it a cache stays until GitHub evicts it, and a
     # run on the default branch leaves it open to every branch's runs.
-    # Fails when this run's cache can't be deleted, so a leftover shows. Not part of the results below.
+    # Fails when this run's cache can't be deleted.
     deps-cleanup:
         name: Delete private dependencies
         needs: [deps, php-tests, integration-tests, e2e-tests]
@@ -235,7 +235,7 @@ jobs:
 
     results:
         if: ${{ !cancelled() && !failure() }}
-        needs: [config, build_project, plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps]
+        needs: [config, build_project, plugin-check, qit-tests, e2e-tests, php-tests, integration-tests, deps, deps-cleanup]
         name: Check selected jobs
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -247,14 +247,17 @@ jobs:
               RESULTS: ${{ toJSON(needs) }}
             run: |
               jq -en 'env.PLAN | fromjson | .jobs as $jobs | env.RESULTS | fromjson |
-                ($jobs | length > 0) and all($jobs[] as $job | .[$job].result; . == "success")' ||
-                { echo "::error::A selected Test Runner job did not pass."; exit 1; }
+                ($jobs | length > 0) and all($jobs[] as $job | .[$job].result; . == "success") and
+                ((.deps.outputs["cache-key"] // "") == "" or .["deps-cleanup"].result == "success")' ||
+                { echo "::error::A selected Test Runner job failed or required cleanup did not pass."; exit 1; }
           - uses: $/actions/notify-slack
+            continue-on-error: true
+            timeout-minutes: 1
             env:
               SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
             with:
                 slack-channel: ${{ inputs.slack-channel }}
-                status: success
+                status: ${{ needs.qit-tests.outputs.submitted == 'true' && 'submitted' || 'success' }}
                 message: >-
                   Test Runner Workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}>
                   ${{ needs.qit-tests.outputs.submitted != 'true' && 'passed' ||
@@ -272,6 +275,8 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         steps:
           - uses: $/actions/notify-slack
+            continue-on-error: true
+            timeout-minutes: 1
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: cancelled
@@ -288,6 +293,8 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         steps:
           - uses: $/actions/notify-slack
+            continue-on-error: true
+            timeout-minutes: 1
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: failure

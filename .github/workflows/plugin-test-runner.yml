@@ -210,11 +210,13 @@ jobs:
                 ($jobs | length > 0) and all($jobs[] as $job | .[$job].result; . == "success")' ||
                 { echo "::error::A selected Test Runner job did not pass."; exit 1; }
           - uses: $/actions/notify-slack
+            continue-on-error: true
+            timeout-minutes: 1
             env:
               SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
             with:
                 slack-channel: ${{ inputs.slack-channel }}
-                status: success
+                status: ${{ needs.qit-tests.outputs.submitted == 'true' && 'submitted' || 'success' }}
                 message: >-
                   Test Runner Workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}>
                   ${{ needs.qit-tests.outputs.submitted != 'true' && 'passed' ||
@@ -232,6 +234,8 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         steps:
           - uses: $/actions/notify-slack
+            continue-on-error: true
+            timeout-minutes: 1
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: cancelled
@@ -248,6 +252,8 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         steps:
           - uses: $/actions/notify-slack
+            continue-on-error: true
+            timeout-minutes: 1
             with:
                 slack-channel: ${{ inputs.slack-channel }}
                 status: failure

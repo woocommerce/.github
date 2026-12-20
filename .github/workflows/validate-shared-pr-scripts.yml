@@ -40,6 +40,14 @@ jobs:
         run: bash tests/pr-paths.sh
       - name: Test the .github and CODEOWNERS change policy
         run: python3 tests/guard-github-changes.py
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        with:
+          version: 11.5.2
+      - name: Test runner assignment for the repository policy
+        working-directory: tests/guard-routing
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node --test test.mjs
       - uses: $/actions/refine-pr-changes
         id: metadata
         with:

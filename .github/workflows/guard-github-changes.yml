@@ -1,4 +1,4 @@
-name: Protect .github changes
+name: Protect .github and CODEOWNERS changes
 
 on: pull_request_target
 
@@ -70,7 +70,10 @@ jobs:
               paths = [file["filename"]]
               if file["status"] == "renamed":
                   paths.append(file["previous_filename"])
-              return any(name.split("/", 1)[0] == ".github" for name in paths)
+              return any(
+                  name.split("/", 1)[0] == ".github" or name in ("CODEOWNERS", "docs/CODEOWNERS")
+                  for name in paths
+              )
 
           # A busy base branch can advance during pagination. Retry once with a fresh diff.
           snapshot = current_pr()
@@ -97,8 +100,9 @@ jobs:
 
           if os.environ["CLOSE_PRS"] == "true":
               api(f"issues/{number}/comments", "POST", body=(
-                  f"Thanks for contributing! At {pr['head']['sha']}, this PR changes `.github/`. "
-                  "Those files control CI and review rules, so changes from forks require write access. "
+                  f"Thanks for contributing! At {pr['head']['sha']}, this PR changes repository configuration. "
+                  "Changes to `.github/`, `CODEOWNERS` or `docs/CODEOWNERS` from forks require write "
+                  "access because these files can affect CI and who reviews future changes. "
                   "Please remove those changes. If this PR is closed, submit a new PR without them "
                   "or ask a maintainer to reopen this one. You can suggest configuration changes "
                   "in a comment for a maintainer to pick up."
@@ -108,4 +112,4 @@ jobs:
               api(path, "PATCH", state="closed")
           else:
               print("Automatic closure is off. This PR would be closed.")
-          raise SystemExit("Fork PR changes .github/ without write access.")
+          raise SystemExit("Fork PR changes .github/ or CODEOWNERS without write access.")

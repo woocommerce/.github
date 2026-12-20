@@ -57,7 +57,11 @@ class GuardTest(unittest.TestCase):
             self.permission = permission
             self.assertEqual(self.check(), 0)
         self.permission = "read"
-        self.files = [{"filename": "docs/.github/example", "status": "added"}]
+        self.files = [
+            {"filename": "docs/.github/example", "status": "added"},
+            {"filename": "src/CODEOWNERS", "status": "modified"},
+            {"filename": "docs/CODEOWNERS.md", "status": "added"},
+        ]
         self.assertEqual(self.check(), 0)
         self.pr["head"]["repo"] = self.pr["base"]["repo"]
         self.files = [{"filename": ".github/CODEOWNERS", "status": "modified"}]
@@ -67,6 +71,10 @@ class GuardTest(unittest.TestCase):
     def test_protected_paths_on_second_page(self):
         for change in (
             {"filename": ".github/CODEOWNERS", "status": "removed"},
+            {"filename": "CODEOWNERS", "status": "modified"},
+            {"filename": "docs/CODEOWNERS", "status": "removed"},
+            {"filename": "docs/CODEOWNERS", "status": "renamed", "previous_filename": "owners"},
+            {"filename": "owners", "status": "renamed", "previous_filename": "CODEOWNERS"},
             {"filename": ".github/actions/setup/action.yml", "status": "added"},
             {"filename": ".github/a", "status": "renamed", "previous_filename": "a"},
             {"filename": "a", "status": "renamed", "previous_filename": ".github/a"},

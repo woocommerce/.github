@@ -38,7 +38,7 @@ jobs:
           test "$WC_VERSION" = "${wc_expected%__default__}"
       - name: Test PR change routing
         run: bash tests/pr-paths.sh
-      - name: Test the .github change policy
+      - name: Test the .github and CODEOWNERS change policy
         run: python3 tests/guard-github-changes.py
       - uses: $/actions/refine-pr-changes
         id: metadata

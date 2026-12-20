@@ -153,6 +153,20 @@ jobs:
           ci-result: success
           version-result: skipped
       - uses: $/actions/check-pr-results
+        with:
+          ci-result: success
+          version-result: success
+      - uses: $/actions/check-pr-results
+        id: version-failed
+        continue-on-error: true
+        with:
+          ci-result: success
+          version-result: failure
+      - name: Require a failed verdict for a version-only failure
+        env:
+          VERSION_OUTCOME: ${{ steps.version-failed.outcome }}
+        run: test "$VERSION_OUTCOME" = failure
+      - uses: $/actions/check-pr-results
         id: skipped
         continue-on-error: true
         with:

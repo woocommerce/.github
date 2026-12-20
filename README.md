@@ -35,6 +35,8 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 
+To send the final required verdict to Slack, call `plugin-pr-notify.yml` in a job that needs the `Required checks` job. Give the notification job `if: ${{ !cancelled() }}` so it also runs after a failed verdict, pass the required job's `.result` as `result`, and move the channel and webhook from the PR CI job to the notification job. The shared notification workflow skips drafts, forks, cancelled runs and Dependabot.
+
 ### Local CI receipts
 
 Both shared PR workflows support `gh local-ci` on same-repository pull requests. Before opting in, verify that a separate workflow runs the plugin's full CI suite without receipts on every push to the base branch or as a required merge-queue check. Run spelling, PHP and JavaScript checks, PHPStan, workflow lint, PHPUnit, integration tests, the package build, Plugin Check, and E2E as applicable to the plugin. A base-branch run tests the commit that landed. A merge-queue run tests the candidate before it lands.

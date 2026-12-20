@@ -81,8 +81,9 @@ jobs:
               api(f"issues/{number}/comments", "POST", body=(
                   "Thanks for contributing! Changes under `.github/` can affect CI and review "
                   "rules, so only contributors with write access can make them from forks. "
-                  "Please remove those changes from your branch and reopen this PR to continue "
-                  "with the rest. To suggest a change to `.github/`, describe it here for a maintainer."
+                  "Please submit a new PR without those files, or remove those changes and ask "
+                  "a maintainer to reopen this PR. You can suggest changes to `.github/` here "
+                  "for a maintainer to pick up."
               ))
               current_pr(snapshot["base"]["sha"])
               api(path, "PATCH", state="closed")

@@ -71,7 +71,7 @@ class GuardTest(unittest.TestCase):
             self.assertNotEqual(self.check(), 0)
             comment, close = self.writes
             self.assertEqual(comment[:2], ("POST", "repos/org/project/issues/42/comments"))
-            self.assertIn("reopen", comment[2])
+            self.assertIn("new PR", comment[2])
             self.assertEqual(close, ("PATCH", "repos/org/project/pulls/42", "state=closed"))
 
     def test_block_without_writing(self):

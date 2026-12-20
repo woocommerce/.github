@@ -7,6 +7,11 @@ permissions:
 
 jobs:
   check:
+    # The source repository also sees this file as an ordinary Actions workflow.
+    if: github.repository != 'woocommerce/.github'
+    concurrency:
+      group: guard-github-changes-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -55,11 +60,9 @@ jobs:
 
           def current_pr():
               current = api(path)
-              if (
-                  current["state"] != "open"
-                  or current["head"]["sha"] != pr["head"]["sha"]
-                  or current["base"]["ref"] != pr["base"]["ref"]
-              ):
+              if current["state"] != "open":
+                  raise SystemExit("PR is no longer open.")
+              if current["head"]["sha"] != pr["head"]["sha"] or current["base"]["ref"] != pr["base"]["ref"]:
                   raise SystemExit("PR changed during the check. Run again on the latest revision.")
               return current
 
@@ -94,11 +97,11 @@ jobs:
 
           if os.environ["CLOSE_PRS"] == "true":
               api(f"issues/{number}/comments", "POST", body=(
-                  "Thanks for contributing! Changes under `.github/` can affect CI and review "
-                  "rules, so only contributors with write access can make them from forks. "
-                  "Please submit a new PR without those files, or remove those changes and ask "
-                  "a maintainer to reopen this PR. You can suggest changes to `.github/` here "
-                  "for a maintainer to pick up."
+                  f"Thanks for contributing! At {pr['head']['sha']}, this PR changes `.github/`. "
+                  "Those files control CI and review rules, so changes from forks require write access. "
+                  "Please remove those changes. If this PR is closed, submit a new PR without them "
+                  "or ask a maintainer to reopen this one. You can suggest configuration changes "
+                  "in a comment for a maintainer to pick up."
               ))
               if current_pr()["base"]["sha"] != snapshot["base"]["sha"]:
                   raise SystemExit("Base branch changed before closure. Re-run this check.")

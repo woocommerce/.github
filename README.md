@@ -6,9 +6,9 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 [`guard-github-changes.yml`](.github/workflows/guard-github-changes.yml) is an [organization ruleset workflow](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-workflows-to-pass-before-merging). It uses GitHub API metadata without checking out PR code. It fails fork PRs that change the root `.github/` directory when the author lacks write access to the base repository. This includes templates, deletions and renames into or out of the directory. Same-repository PRs and authors with write access are exempt.
 
-The workflow supports one target branch per repository without a merge queue. GitHub runs the check on open, reopen and new commits. Retargeting alone does not trigger it. The exemption follows the PR author, including when someone else pushes to the fork.
+The workflow supports one target branch per repository without a merge queue. It skips its source repository (`woocommerce/.github`). GitHub runs the check on open, reopen and new commits. Retargeting alone does not trigger it. The exemption follows the PR author, including when someone else pushes to the fork.
 
-The Actions variable `WOO_CLOSE_GITHUB_PRS=true` enables a comment and automatic closure for confirmed violations, even in Evaluate mode. With the variable unset, the check still reports failures. Incomplete results fail the check without closing the PR. Maintainers can submit wanted changes from a branch in the base repository.
+The repository Actions variable `WOO_CLOSE_GITHUB_PRS=true` enables a comment and automatic closure for confirmed violations, even in Evaluate mode. An organization variable also affects every repository that inherits it. With the variable unset, the check still reports failures. Incomplete results fail the check without closing the PR. Maintainers can submit configuration changes from a branch in the base repository.
 
 ## Caller contracts
 

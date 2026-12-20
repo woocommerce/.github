@@ -2,6 +2,16 @@
 
 Plugin repositories keep the event triggers, required checks, and repository settings. The reusable workflows in [`.github/workflows/`](.github/workflows/) run CI, package candidates, and publish releases. The composites in [`actions/`](actions/) handle shared steps such as reading plugin configuration and verifying ZIPs.
 
+## Organization policy for fork PRs
+
+[`guard-github-changes.yml`](.github/workflows/guard-github-changes.yml) runs as a [required workflow](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-workflows-to-pass-before-merging) without a caller in each repository. It checks fork PRs using API metadata only. If the author lacks write access and the diff touches the root `.github/` directory (including templates, deletions and renames), the check fails. Uncertain results such as incomplete file lists also fail the check and leave the PR open.
+
+1. Pilot on the default branch of one public repository without a merge queue. Select this workflow in an organization branch ruleset in **Evaluate** mode. Scope the [Actions event exception](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution) for `pull_request_target` to this required workflow. Keep fork approvals in place. Never run PR code in this workflow.
+2. Leave the Actions variable `WOO_CLOSE_GITHUB_PRS` unset. Verify ordinary contributions, writers using forks and restricted changes with test PRs. **Evaluate does not suppress writes.** Only set the variable to `true` on the pilot repository when ready to comment on and close confirmed violations. Remove it to stop automatic closure.
+3. Verify that removing the restricted changes and reopening the PR passes. Switch the ruleset to **Active** to block merges on failure. Disabling automatic closure alone leaves this merge requirement in place.
+
+The rule runs on open, reopen and new commits. Retargeting alone does not trigger it. Reopen existing or retargeted PRs to request a fresh check. Closure cannot prevent other workflows from starting. Avoid targeting every branch, as a required workflow also blocks direct pushes.
+
 ## Caller contracts
 
 | Plugin caller | Trigger | Shared workflow |

@@ -1,0 +1,101 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import textwrap
+import unittest
+from unittest.mock import mock_open, patch
+
+
+# Run the same standalone Python step as the ruleset, without contacting GitHub.
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/guard-github-changes.yml"
+SCRIPT = textwrap.dedent(WORKFLOW.read_text().split("run: |\n", 1)[1])
+
+
+class GuardTest(unittest.TestCase):
+    def setUp(self):
+        self.pr = {
+            "number": 42, "state": "open", "user": {"login": "author", "id": 12},
+            "head": {"repo": {"id": 2}, "sha": "original"},
+            "base": {"repo": {"id": 1}, "ref": "trunk", "sha": "base"},
+        }
+        self.permission = "read"
+        self.files = [{"filename": ".github/workflows/build.yml", "status": "modified"}]
+        self.count = None
+        self.writes = []
+
+    def github(self, command):
+        _, _, url, _, method, *args = command
+        if method != "GET":
+            self.writes.append((method, url, args[-1]))
+            return "{}"
+        if url == "repos/org/project/collaborators/author/permission":
+            return json.dumps({"permission": self.permission, "user": self.pr["user"]})
+        if url == "repos/org/project/pulls/42":
+            count = len(self.files) if self.count is None else self.count
+            return json.dumps(dict(self.pr, changed_files=count))
+        if url.startswith("repos/org/project/pulls/42/files?"):
+            start = (int(url.split("page=")[-1]) - 1) * 100
+            return json.dumps(self.files[start:start + 100])
+        self.fail(url)
+
+    def check(self, close="true"):
+        event = json.dumps({"pull_request": self.pr, "sender": {"login": "maintainer"}})
+        env = {"GITHUB_EVENT_PATH": "event.json", "GITHUB_REPOSITORY": "org/project", "CLOSE_PRS": close}
+        with patch.dict(os.environ, env), patch("builtins.open", mock_open(read_data=event)), \
+                patch.object(subprocess, "check_output", side_effect=self.github), self.assertRaises(SystemExit) as exit:
+            exec(SCRIPT, {})
+        return exit.exception.code
+
+    def test_allowed_changes(self):
+        for permission in ("write", "admin"):
+            self.permission = permission
+            self.assertEqual(self.check(), 0)
+        self.permission = "read"
+        self.files = [{"filename": "docs/.github/example", "status": "added"}]
+        self.assertEqual(self.check(), 0)
+        self.pr["head"]["repo"] = self.pr["base"]["repo"]
+        self.files = [{"filename": ".github/CODEOWNERS", "status": "modified"}]
+        self.assertEqual(self.check(), 0)
+        self.assertFalse(self.writes)
+
+    def test_protected_paths_on_second_page(self):
+        for change in (
+            {"filename": ".github/CODEOWNERS", "status": "removed"},
+            {"filename": ".github/actions/setup/action.yml", "status": "added"},
+            {"filename": ".github/a", "status": "renamed", "previous_filename": "a"},
+            {"filename": "a", "status": "renamed", "previous_filename": ".github/a"},
+        ):
+            self.writes.clear()
+            self.files = [{"filename": str(i), "status": "modified"} for i in range(100)] + [change]
+            self.assertNotEqual(self.check(), 0)
+            comment, close = self.writes
+            self.assertEqual(comment[:2], ("POST", "repos/org/project/issues/42/comments"))
+            self.assertIn("reopen", comment[2])
+            self.assertEqual(close, ("PATCH", "repos/org/project/pulls/42", "state=closed"))
+
+    def test_block_without_writing(self):
+        self.assertNotEqual(self.check(close=""), 0)
+        for self.count in (2, 3001):
+            self.assertNotEqual(self.check(), 0)
+        self.permission = "unknown"
+        self.count = None
+        self.assertNotEqual(self.check(), 0)
+        self.assertFalse(self.writes)
+
+    def test_new_commit_before_closure(self):
+        original = self.github
+
+        def push_after_comment(command):
+            result = original(command)
+            if self.writes:
+                self.pr["head"]["sha"] = "updated"
+            return result
+
+        self.github = push_after_comment
+        self.assertNotEqual(self.check(), 0)
+        self.assertEqual([method for method, _, _ in self.writes], ["POST"])
+
+
+if __name__ == "__main__":
+    unittest.main()

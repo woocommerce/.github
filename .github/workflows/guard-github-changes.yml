@@ -1,0 +1,91 @@
+name: Protect .github changes
+
+on: pull_request_target
+
+permissions:
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # This runs with base repository privileges. Use API data only.
+      - name: Check fork changes and author access
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOSE_PRS: ${{ vars.WOO_CLOSE_GITHUB_PRS }}
+        run: |
+          import json
+          import os
+          import subprocess
+          from urllib.parse import quote
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as event:
+              pr = json.load(event)["pull_request"]
+
+          if pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"]:
+              raise SystemExit(0)
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          number = pr["number"]
+          path = f"pulls/{number}"
+
+          def api(endpoint, method="GET", **fields):
+              command = ["gh", "api", f"repos/{repo}/{endpoint}", "--method", method]
+              for key, value in fields.items():
+                  command.extend(["-f", f"{key}={value}"])
+              return json.loads(subprocess.check_output(command))
+
+          author = quote(pr["user"]["login"], safe="")
+          access = api(f"collaborators/{author}/permission")
+          if access["user"]["id"] != pr["user"]["id"]:
+              raise SystemExit("Cannot verify the author's identity.")
+          # GitHub maps maintain to write and triage to read.
+          if access["permission"] in ("write", "admin"):
+              raise SystemExit(0)
+          if access["permission"] not in ("read", "none"):
+              raise SystemExit("Unknown author permission. Review manually.")
+
+          def current_pr(base_sha=None):
+              current = api(path)
+              if (
+                  current["state"] != "open"
+                  or current["head"]["sha"] != pr["head"]["sha"]
+                  or current["base"]["ref"] != pr["base"]["ref"]
+                  or (base_sha and current["base"]["sha"] != base_sha)
+              ):
+                  raise SystemExit("PR changed during the check. Run again on the latest revision.")
+              return current
+
+          def protected(file):
+              if file["filename"].startswith(".github/"):
+                  return True
+              return file["status"] == "renamed" and file["previous_filename"].startswith(".github/")
+
+          snapshot = current_pr()
+          count = snapshot["changed_files"]
+          if count > 3000:
+              raise SystemExit("GitHub limits the file list to 3,000 files. Review manually.")
+          files = []
+          for page in range(1, (count + 99) // 100 + 1):
+              files.extend(api(f"{path}/files?per_page=100&page={page}"))
+          if len(files) != count or len({file["filename"] for file in files}) != count:
+              raise SystemExit("Incomplete file list. Cannot verify this PR.")
+          current_pr(snapshot["base"]["sha"])
+          if not any(protected(file) for file in files):
+              raise SystemExit(0)
+
+          if os.environ["CLOSE_PRS"] == "true":
+              api(f"issues/{number}/comments", "POST", body=(
+                  "Thanks for contributing! Changes under `.github/` can affect CI and review "
+                  "rules, so only contributors with write access can make them from forks. "
+                  "Please remove those changes from your branch and reopen this PR to continue "
+                  "with the rest. To suggest a change to `.github/`, describe it here for a maintainer."
+              ))
+              current_pr(snapshot["base"]["sha"])
+              api(path, "PATCH", state="closed")
+          else:
+              print("Automatic closure is off. This PR would be closed.")
+          raise SystemExit("Fork PR changes .github/ without write access.")

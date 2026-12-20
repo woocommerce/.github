@@ -107,12 +107,16 @@ jobs:
               raise SystemExit(0)
 
           api(f"issues/{number}/comments", "POST", body=(
-              f"Thanks for contributing! At {pr['head']['sha']}, this PR changes repository configuration. "
-              "Changes to `.github/`, `CODEOWNERS` or `docs/CODEOWNERS` from forks require write "
-              "access because these files can affect CI and who reviews future changes. "
-              "Please remove those changes. If this PR is closed, submit a new PR without them "
-              "or ask a maintainer to reopen this one. You can suggest configuration changes "
-              "in a comment for a maintainer to pick up."
+              "Thanks for taking the time to contribute! We're automatically closing this PR "
+              "because it changes protected repository files.\n\n"
+              "These files can control what code runs in CI and who gets asked to review changes. "
+              "For security, only contributors with write access to this repository can change "
+              "`.github/`, `CODEOWNERS` or `docs/CODEOWNERS`.\n\n"
+              "- **If your PR includes other changes**, please open a new PR with just those changes.\n"
+              "- **If you'd like to propose a configuration change**, please comment here explaining "
+              "what problem you're trying to solve and why the change is needed. "
+              "Maintainers can then decide whether to follow up separately.\n\n"
+              f"Checked commit {pr['head']['sha']}"
           ))
           if current_pr()["base"]["sha"] != snapshot["base"]["sha"]:
               raise SystemExit("Base branch changed before closure. Re-run this check.")

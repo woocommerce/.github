@@ -99,6 +99,26 @@ class GuardTest(unittest.TestCase):
         self.assertNotEqual(self.check(), 0)
         self.assertFalse(self.writes)
 
+    def test_missing_source_or_failed_lookup_never_closes(self):
+        with patch.object(self, "github", side_effect=subprocess.CalledProcessError(1, "gh")):
+            self.assertNotEqual(self.check(), 0)
+        self.pr["head"]["repo"] = None
+        self.assertNotEqual(self.check(), 0)
+        self.assertFalse(self.writes)
+
+    def test_unstable_base_fails_without_writes(self):
+        original = self.github
+
+        def advance_each_time(command):
+            result = original(command)
+            if "/files?" in command[2]:
+                self.pr["base"]["sha"] += "-next"
+            return result
+
+        self.github = advance_each_time
+        self.assertNotEqual(self.check(), 0)
+        self.assertFalse(self.writes)
+
     def test_refresh_diff_when_base_advances(self):
         original = self.github
 
@@ -113,18 +133,20 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.check(), 0)
         self.assertFalse(self.writes)
 
-    def test_new_commit_before_closure(self):
+    def test_revision_changes_before_closure(self):
         original = self.github
 
         def push_after_comment(command):
             result = original(command)
             if self.writes:
-                self.pr["head"]["sha"] = "updated"
+                self.pr[side]["sha"] = "updated"
             return result
 
         self.github = push_after_comment
-        self.assertNotEqual(self.check(), 0)
-        self.assertEqual([method for method, _, _ in self.writes], ["POST"])
+        for side in ("head", "base"):
+            self.writes.clear()
+            self.assertNotEqual(self.check(), 0)
+            self.assertEqual([method for method, _, _ in self.writes], ["POST"])
 
 
 if __name__ == "__main__":

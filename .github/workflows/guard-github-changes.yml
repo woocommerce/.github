@@ -53,13 +53,12 @@ jobs:
           if access["permission"] not in ("read", "none"):
               raise SystemExit("Unknown author permission. Review manually.")
 
-          def current_pr(base_sha=None):
+          def current_pr():
               current = api(path)
               if (
                   current["state"] != "open"
                   or current["head"]["sha"] != pr["head"]["sha"]
                   or current["base"]["ref"] != pr["base"]["ref"]
-                  or (base_sha and current["base"]["sha"] != base_sha)
               ):
                   raise SystemExit("PR changed during the check. Run again on the latest revision.")
               return current
@@ -70,17 +69,27 @@ jobs:
                   paths.append(file["previous_filename"])
               return any(name.split("/", 1)[0] == ".github" for name in paths)
 
+          # A busy base branch can advance during pagination. Retry once with a fresh diff.
           snapshot = current_pr()
-          count = snapshot["changed_files"]
-          if count > 3000:
-              raise SystemExit("GitHub limits the file list to 3,000 files. Review manually.")
-          files = []
-          for page in range(1, (count + 99) // 100 + 1):
-              files.extend(api(f"{path}/files?per_page=100&page={page}"))
-          if len(files) != count or len({file["filename"] for file in files}) != count:
-              raise SystemExit("Incomplete file list. Cannot verify this PR.")
-          current_pr(snapshot["base"]["sha"])
-          if not any(protected(file) for file in files):
+          for attempt in range(2):
+              count = snapshot["changed_files"]
+              if count > 3000:
+                  raise SystemExit("GitHub limits the file list to 3,000 files. Review manually.")
+              names = []
+              restricted = False
+              for page in range(1, (count + 99) // 100 + 1):
+                  for file in api(f"{path}/files?per_page=100&page={page}"):
+                      names.append(file["filename"])
+                      restricted = restricted or protected(file)
+              latest = current_pr()
+              if latest["base"]["sha"] == snapshot["base"]["sha"]:
+                  if not (len(names) == len(set(names)) == count == latest["changed_files"]):
+                      raise SystemExit("Incomplete file list. Cannot verify this PR.")
+                  break
+              snapshot = latest
+          else:
+              raise SystemExit("Base branch kept changing. Re-run this check.")
+          if not restricted:
               raise SystemExit(0)
 
           if os.environ["CLOSE_PRS"] == "true":
@@ -91,7 +100,8 @@ jobs:
                   "a maintainer to reopen this PR. You can suggest changes to `.github/` here "
                   "for a maintainer to pick up."
               ))
-              current_pr(snapshot["base"]["sha"])
+              if current_pr()["base"]["sha"] != snapshot["base"]["sha"]:
+                  raise SystemExit("Base branch changed before closure. Re-run this check.")
               api(path, "PATCH", state="closed")
           else:
               print("Automatic closure is off. This PR would be closed.")

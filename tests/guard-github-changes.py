@@ -99,6 +99,20 @@ class GuardTest(unittest.TestCase):
         self.assertNotEqual(self.check(), 0)
         self.assertFalse(self.writes)
 
+    def test_refresh_diff_when_base_advances(self):
+        original = self.github
+
+        def advance_base(command):
+            result = original(command)
+            if "/files?" in command[2]:
+                self.pr["base"]["sha"] = "advanced"
+                self.files = [{"filename": "README.md", "status": "modified"}]
+            return result
+
+        self.github = advance_base
+        self.assertEqual(self.check(), 0)
+        self.assertFalse(self.writes)
+
     def test_new_commit_before_closure(self):
         original = self.github
 

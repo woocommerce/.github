@@ -40,11 +40,11 @@ class GuardTest(unittest.TestCase):
             return json.dumps(self.files[start:start + 100])
         self.fail(url)
 
-    def check(self, close="true"):
+    def check(self):
         event = json.dumps({"pull_request": self.pr, "sender": {"login": "maintainer"}})
-        env = {"GITHUB_EVENT_PATH": "event.json", "GITHUB_REPOSITORY": "org/project", "CLOSE_PRS": close}
+        env = {"GITHUB_EVENT_PATH": "event.json", "GITHUB_REPOSITORY": "org/project"}
         with (
-            patch.dict(os.environ, env),
+            patch.dict(os.environ, env, clear=True),
             patch("builtins.open", mock_open(read_data=event)),
             patch.object(subprocess, "check_output", side_effect=self.github),
             self.assertRaises(SystemExit) as exit,
@@ -90,8 +90,6 @@ class GuardTest(unittest.TestCase):
             self.assertEqual(close, ("PATCH", "repos/org/project/pulls/42", "state=closed"))
 
     def test_block_without_writing(self):
-        for setting in ("", "false", "1"):
-            self.assertNotEqual(self.check(close=setting), 0)
         for self.count in (2, 3001):
             self.assertNotEqual(self.check(), 0)
         self.permission = "unknown"

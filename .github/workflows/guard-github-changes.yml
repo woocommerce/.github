@@ -1,17 +1,28 @@
 name: Protect .github and CODEOWNERS changes
 
-on: pull_request_target
+on:
+  # Ruleset runs ignore branch filters. Suppress the ordinary PR trigger in
+  # this repository so it gets exactly the same ruleset check as its peers.
+  pull_request_target:
+    branches-ignore: ['**']
+  merge_group:
 
-permissions:
-  pull-requests: write
+permissions: {}
 
 jobs:
+  # Admission requires the individual PR checks. The group has no single PR
+  # author, but GitHub still needs a workflow result for its temporary commit.
+  queue:
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'The repository configuration policy applies to individual pull requests before queue admission.'
+
   check:
-    # The source repository also sees this file as an ordinary Actions workflow.
-    if: github.repository != 'woocommerce/.github'
-    concurrency:
-      group: guard-github-changes-${{ github.event.pull_request.number }}
-      cancel-in-progress: false
+    if: github.event_name == 'pull_request_target'
+    permissions:
+      pull-requests: write
+    concurrency: guard-github-changes-${{ github.event.pull_request.number }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -20,7 +31,6 @@ jobs:
         shell: python
         env:
           GH_TOKEN: ${{ github.token }}
-          CLOSE_PRS: ${{ vars.WOO_CLOSE_GITHUB_PRS }}
         run: |
           import json
           import os
@@ -98,18 +108,15 @@ jobs:
           if not restricted:
               raise SystemExit(0)
 
-          if os.environ["CLOSE_PRS"] == "true":
-              api(f"issues/{number}/comments", "POST", body=(
-                  f"Thanks for contributing! At {pr['head']['sha']}, this PR changes repository configuration. "
-                  "Changes to `.github/`, `CODEOWNERS` or `docs/CODEOWNERS` from forks require write "
-                  "access because these files can affect CI and who reviews future changes. "
-                  "Please remove those changes. If this PR is closed, submit a new PR without them "
-                  "or ask a maintainer to reopen this one. You can suggest configuration changes "
-                  "in a comment for a maintainer to pick up."
-              ))
-              if current_pr()["base"]["sha"] != snapshot["base"]["sha"]:
-                  raise SystemExit("Base branch changed before closure. Re-run this check.")
-              api(path, "PATCH", state="closed")
-          else:
-              print("Automatic closure is off. This PR would be closed.")
+          api(f"issues/{number}/comments", "POST", body=(
+              f"Thanks for contributing! At {pr['head']['sha']}, this PR changes repository configuration. "
+              "Changes to `.github/`, `CODEOWNERS` or `docs/CODEOWNERS` from forks require write "
+              "access because these files can affect CI and who reviews future changes. "
+              "Please remove those changes. If this PR is closed, submit a new PR without them "
+              "or ask a maintainer to reopen this one. You can suggest configuration changes "
+              "in a comment for a maintainer to pick up."
+          ))
+          if current_pr()["base"]["sha"] != snapshot["base"]["sha"]:
+              raise SystemExit("Base branch changed before closure. Re-run this check.")
+          api(path, "PATCH", state="closed")
           raise SystemExit("Fork PR changes .github/ or CODEOWNERS without write access.")

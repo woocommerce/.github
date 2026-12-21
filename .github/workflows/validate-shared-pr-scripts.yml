@@ -67,6 +67,8 @@ jobs:
           test "$BASELINE" = false:false
       - name: Test the shared validators
         run: bash tests/pr-validation.sh
+      - name: Test the PR Slack notifier
+        run: node --test tests/pr-notify.cjs
       - name: Test local CI receipt verification
         run: node --test tests/local-ci-receipts.cjs
       - name: Look up receipts without a local CI config

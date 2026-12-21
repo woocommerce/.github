@@ -1,7 +1,7 @@
 name: Acceptance tests with Docker
 
-# plugin-e2e.yml with the private plugins taken from the private dependencies broker's cache
-# instead of ORG_DOWNLOADS. With config.woo.e2e.privatePlugins, every plugin in the cache is
+# plugin-e2e.yml with the private plugins taken from the private dependencies broker's cache.
+# With config.woo.e2e.privatePlugins, every plugin in the cache is
 # unpacked before bin/e2e.sh prepare, which gets WOO_PRIVATE_PLUGIN_ZIPS_DIR (<slug>.zip) and
 # WOO_PRIVATE_PLUGINS_DIR (<slug>/). The plugin's bin/hooks/e2e-prepare.sh takes them from there
 # instead of downloading them. https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
@@ -144,7 +144,7 @@ jobs:
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
 
-      # After the dependency install, as plugin-e2e.yml keeps ORG_DOWNLOADS from install scripts.
+      # After the dependency install, so install scripts run before the private plugins are unpacked.
       - name: Unpack private plugins
         if: ${{ env.RUN_INTEGRATION_TESTS == '1' && fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).e2e.privatePlugins }}
         uses: $/actions/unpack-private-dependencies

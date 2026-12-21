@@ -22,6 +22,7 @@ function setup(options = {}) {
 	const config = {
 		version: 1, host: 'github.com', repository: fullName, baseBranch: 'trunk',
 		enabled: true, app: {appId}, receiptPrefix: prefix,
+		docker: {images: {php84: {image: 'example/php:8.4'}}},
 		eligible: [
 			{type: 'php-lint', match: {phpVersion: '8.4'}, image: 'php84'},
 			{type: 'js'},
@@ -155,7 +156,7 @@ for (const [label, opts] of [
 	['the rule matches a different prefix', {config: {eligible: [{type: 'php-lint', namePrefix: 'CI / PHP / Isolated tests'}]}}],
 	['the rule excludes this job name', {config: {eligible: [{type: 'php-lint', exclude: ['Coding standards']}]}}],
 	['config only permits PHP 8.4', {jobName: 'CI / PHP / Coding standards (PHP 7.4)'}],
-	['missing image match', {checks: (run, metadata) => [{...run, external_id: metadata.replace('docker', 'native')}]}],
+	['native receipt for a Docker rule', {checks: (run, metadata) => [{...run, external_id: metadata.replace('docker', 'native')}]}],
 	['incomplete check page', {totalCount: 150}],
 	['newest receipt is still running', {checks: (run) => [run, {...run, id: 43, status: 'in_progress'}]}],
 	['JS tests declare coverage', {jobName: js, jsCoverage: true}],
@@ -328,6 +329,7 @@ for (const [label, jobName, rule, accepted] of [
 	['a fully labelled PHPUnit leg', unit, unitRule, true],
 	['a different PHPUnit runtime', unit.replace('8.4', '7.4'), unitRule, false],
 	['a PHPUnit rule without a dedicated image', unit, {type: 'phpunit'}, false],
+	['a PHPUnit rule naming an unknown image', unit, {...unitRule, image: 'missing'}, false],
 	['broker integration', unit.replace('PHP /', 'PHP integration /'), unitRule, false],
 	['the PHPUnit planner', 'CI / PHP / Plan PHPUnit legs', unitRule, false],
 ]) {
@@ -335,6 +337,20 @@ for (const [label, jobName, rule, accepted] of [
 		const fixture = setup({jobName, config: {eligible: [rule]}});
 		await fixture.run();
 		assert.deepEqual(JSON.parse(fixture.outputs.receipts), accepted ? {[jobName]: {id: 42, substituted: true}} : {});
+	});
+}
+
+for (const [label, docker, accepted] of [
+	['no Docker config', undefined, false],
+	['an empty image definition', {images: {php84: {}}}, false],
+	['a non-string image reference', {images: {php84: {image: true}}}, false],
+	['a blank build context', {images: {php84: {build: {context: ' '}}}}, false],
+	['a repository Docker build', {images: {php84: {build: {context: 'docker/php84'}}}}, true],
+]) {
+	test(`PHPUnit receipt with ${label}`, async () => {
+		const fixture = setup({jobName: unit, config: {eligible: [unitRule], docker}});
+		await fixture.run();
+		assert.deepEqual(JSON.parse(fixture.outputs.receipts), accepted ? {[unit]: {id: 42, substituted: true}} : {});
 	});
 }
 

@@ -31,11 +31,20 @@ function jobSpec(name) {
 	return fixedJobs.get(name);
 }
 
+function hasNamedImage(config, name) {
+	if (typeof name !== 'string' || !name.trim()) {
+		return false;
+	}
+	const image = config.docker?.images?.[name];
+	const source = image?.image ?? image?.build?.context;
+	return typeof source === 'string' && source.trim() !== '';
+}
+
 function ruleFor(config, name) {
 	const job = jobSpec(name);
 	return job && config.eligible.find((rule) => {
 		return rule.type === job.type &&
-			(job.type !== 'phpunit' || rule.image) &&
+			(job.type !== 'phpunit' || hasNamedImage(config, rule.image)) &&
 			(!rule.namePrefix || name.startsWith(rule.namePrefix)) &&
 			!(rule.exclude || []).some((text) => name.includes(text)) &&
 			Object.entries(rule.match || {}).every(([key, choices]) => {

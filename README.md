@@ -35,7 +35,7 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 
-To send the final required verdict to Slack, call `plugin-pr-notify.yml` in a job that needs the `Required checks` job. Give the notification job `if: ${{ !cancelled() }}` so it also runs after a failed verdict, pass the required job's `.result` as `result`, and move the channel and webhook from the PR CI job to the notification job. The shared notification workflow skips drafts, forks, cancelled runs and Dependabot.
+To send the final required verdict to Slack, call `plugin-pr-notify.yml` in a job that needs the `Required checks` job. Keep `if: ${{ always() }}` on `Required checks` so that it reports a failure when CI fails. Give the notification job `if: ${{ !cancelled() }}` so it also runs after a failed verdict, and pass the required job's `.result` as `result`. Move both the channel and webhook from the PR CI job to the notification job. If both jobs have these settings, they can send two messages on every eligible run. When only version validation fails, those messages report opposite verdicts. The shared notification workflow skips drafts, forks, cancelled runs and Dependabot.
 
 ### Local CI receipts
 

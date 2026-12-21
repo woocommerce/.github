@@ -72,7 +72,10 @@ jobs:
       permissions:
         contents: read
         pull-requests: read
+      env:
+        READY: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false) }}
       outputs:
+        ready: ${{ env.READY }}
         qit: ${{ steps.qit.outcome == 'success' && (steps.qit.outputs.changed == 'true' || steps.route.outputs.workflows == 'true') }}
         php: ${{ steps.categories.outputs.php == 'true' || steps.route.outputs.workflows == 'true' }}
         frontend: ${{ steps.categories.outputs.frontend == 'true' || steps.route.outputs.workflows == 'true' }}
@@ -98,7 +101,7 @@ jobs:
           id: tools
         - name: Detect QIT package changes
           id: qit
-          if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+          if: env.READY == 'true'
           env:
             TOOLS: ${{ steps.tools.outputs.directory }}
             GROUP_BASE: ${{ github.event.merge_group.base_sha }}
@@ -217,7 +220,7 @@ jobs:
     plugin-check:
       name: Plugin Check
       needs: [changes, config, build_project]
-      if: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.pluginCheck }}
+      if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.pluginCheck }}
       permissions:
         contents: read
         actions: read
@@ -232,7 +235,7 @@ jobs:
     php-tests:
       name: PHP
       needs: [changes, config]
-      if: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.php == 'true' && fromJSON(needs.config.outputs.json).capabilities.phpunit }}
+      if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.php == 'true' && fromJSON(needs.config.outputs.json).capabilities.phpunit }}
       uses: ./.github/workflows/plugin-phpunit.yml
       with:
         wc-version: ${{ needs.config.outputs.WC_VERSION }}
@@ -258,14 +261,14 @@ jobs:
     build_project:
       name: Package
       needs: changes
-      if: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' }}
+      if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.product == 'true' }}
       uses: ./.github/workflows/plugin-build-zip.yml
 
     # Private E2E setup needs the private plugins even when its private cases are excluded.
     e2e-tests:
       name: E2E tests
       needs: [changes, config, build_project]
-      if: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && ((github.event_name == 'merge_group' && needs.config.outputs.queue-e2e == 'true') || (github.event_name == 'pull_request' && (!fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository))) }}
+      if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.product == 'true' && fromJSON(needs.config.outputs.json).capabilities.e2e && ((github.event_name == 'merge_group' && needs.config.outputs.queue-e2e == 'true') || (github.event_name == 'pull_request' && (!fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository))) }}
       permissions:
         contents: read
         actions: read
@@ -307,11 +310,11 @@ jobs:
             "js-lint": ${{ needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.js && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true') }},
             "actionlint": ${{ needs.changes.outputs.workflows == 'true' }},
             "qit-package": ${{ needs.changes.outputs.qit == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.qit }},
-            "plugin-check": ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.pluginCheck }},
-            "php-tests": ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.phpunit }},
+            "plugin-check": ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.pluginCheck }},
+            "php-tests": ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.phpunit }},
             "integration-tests": ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft == false) && needs.changes.outputs.php == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.integration && fromJSON(needs.config.outputs.json).pullRequests.privatePlugins && github.event.pull_request.head.repo.full_name == github.repository }},
-            "build_project": ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' }},
-            "e2e-tests": ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.e2e && ((github.event_name == 'merge_group' && needs.config.outputs.queue-e2e == 'true') || (github.event_name == 'pull_request' && (!fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository))) }}
+            "build_project": ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.product == 'true' }},
+            "e2e-tests": ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.product == 'true' && needs.config.result == 'success' && fromJSON(needs.config.outputs.json).capabilities.e2e && ((github.event_name == 'merge_group' && needs.config.outputs.queue-e2e == 'true') || (github.event_name == 'pull_request' && (!fromJSON(needs.config.outputs.json).pullRequests.privatePlugins || github.event.pull_request.head.repo.full_name == github.repository))) }}
           }
         # Checks that need private plugins (config.woo.pullRequests.privatePlugins) and are skipped
         # for fork pull requests; reviewers run them from a branch in this repository.

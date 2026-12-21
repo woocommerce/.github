@@ -4,9 +4,10 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 ## Caller contracts
 
-| Plugin caller | Trigger | Shared workflow |
+| Plugin caller | Trigger | Shared workflow or action |
 | --- | --- | --- |
-| `ci.yml` | Pull request | `plugin-pr-ci.yml` |
+| `ci.yml` | Pull request or merge group | `plugin-pr-ci.yml` |
+| `check-changelog.yml` | Pull request or merge group | `actions/check-changelog` |
 | `ci-trunk.yml` | Push to the default branch | `plugin-trunk-ci.yml` or `plugin-trunk-ci-private-deps.yml` |
 | `ci-cron.yml` and `ci-cron-qit.yml` | Schedule or manual dispatch | `plugin-cron-ci.yml` and `plugin-cron-qit.yml` |
 | `manual-ci.yml` | Manual dispatch | `plugin-test-runner.yml` or `plugin-test-runner-private-deps.yml` |
@@ -39,7 +40,7 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 Both shared PR workflows support `gh local-ci` on same-repository pull requests. Before opting in, verify that a separate workflow runs every receipt-eligible check without receipts on each push to the base branch or as a required merge-queue check. Keep jobs that are ineligible for receipts on their normal Actions paths. A base-branch run tests the commit that landed. A merge-queue run tests the candidate before it lands.
 
-For a native merge queue, add `merge_group: { types: [checks_requested] }` to callers of `plugin-pr-ci.yml` and to the caller that reports `Check changelog`. Run the shared version and changelog actions with `contents: read` and `pull-requests: read` for every queue event, including queued release branches. Keep the aggregate `Required checks` job. Give queued runs a concurrency group based on the queue ref or SHA. The workflow compares the queued head with its event base, uses default test versions, and runs its checks in Actions. The version and changelog actions apply each queued PR's exemptions to its own changes. If earlier entries have merged, the actions verify that their commit reached the target branch. A group whose remaining entries cannot be identified fails validation.
+For a native merge queue, trigger `plugin-pr-ci.yml` and `Check changelog` on `merge_group: { types: [checks_requested] }`. If the PR workflow uses `plugin-pr-ci-private-deps.yml`, use a separate queue workflow that calls `plugin-pr-ci.yml`. Run the shared version and changelog actions with `contents: read` and `pull-requests: read` for every queue event, including queued release branches. Keep the aggregate `Required checks` job. Give queued runs a concurrency group based on the queue ref or SHA. The workflow compares the queued head with its event base, uses default test versions, and runs its checks in Actions. The version and changelog actions apply each queued PR's exemptions to its own changes. If earlier entries have merged, the actions verify that their commit reached the target branch. A group whose remaining entries cannot be identified fails validation.
 
 Use `plugin-pr-ci-private-deps.yml` for `pull_request` events. On merge groups, the standard workflow runs E2E only for plugins without private plugins, and keeps private integration and E2E suites on trusted PR runs. Use the standard queue path for plugins whose PHPStan stubs are public. Verify the trusted PR runs for private suites before enabling receipts.
 

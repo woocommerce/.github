@@ -6,12 +6,17 @@ description: Require `@version x.x.x` in the class, trait, interface or enum Doc
 #   on:
 #     pull_request:
 #       branches: [trunk]
+#     merge_group:
+#       types: [checks_requested]
 #   jobs:
 #     version-check:
 #       name: Validate @version Tag
-#       # Release bumps replace 'x.x.x' with the real version by design.
-#       if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'release/')) }}
+#       # Only skip release PRs. The action checks exemptions per PR in a merge group.
+#       if: ${{ github.event_name == 'merge_group' || !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'release/')) }}
 #       runs-on: ubuntu-latest
+#       permissions:
+#         contents: read
+#         pull-requests: read
 #       steps:
 #         - uses: woocommerce/.github/actions/check-version@<commit SHA>
 

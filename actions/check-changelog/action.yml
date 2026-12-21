@@ -6,6 +6,8 @@ description: Validate a plugin's Jetpack Changelogger change files in a pull req
 #   on:
 #     pull_request:
 #       types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]
+#     merge_group:
+#       types: [checks_requested]
 #   jobs:
 #     check-changelog:
 #       name: Check changelog

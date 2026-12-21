@@ -63,12 +63,47 @@ expect_failure() {
     fi
 }
 
+# Exercise the resolver's outputs, including a release at the end of a mixed group.
+mkdir -p "$RUNNER_TEMP/bin"
+cat > "$RUNNER_TEMP/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+    "api graphql --paginate --slurp "*) cat "$RUNNER_TEMP/queue.json" ;;
+    "api --paginate repos/woocommerce/plugin/issues/1/labels --jq .[].name") ;;
+    "api --paginate repos/woocommerce/plugin/issues/2/labels --jq .[].name") echo "no changelog" ;;
+    *) echo "Unexpected gh arguments: $*" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$RUNNER_TEMP/bin/gh"
+jq -n --arg base "$base" --arg feature "$feature" --arg docs "$docs" --arg release "$release" '
+    def entry($number; $parent; $head; $branch): {
+        baseCommit: {oid: $parent}, headCommit: {oid: $head},
+        pullRequest: {number: $number, baseRefName: "trunk", headRefName: $branch, headRepository: {nameWithOwner: "woocommerce/plugin"}}
+    };
+    [{data: {repository: {mergeQueue: {entries: {nodes: [
+        entry(1; $base; $feature; "feature"),
+        entry(2; $feature; $docs; "docs"),
+        entry(3; $docs; $release; "release/1.2.3")
+    ]}}}}}]' > "$RUNNER_TEMP/queue.json"
+
+resolve_group() {
+    jq -n --arg base "$1" --arg head "$release" \
+        '{merge_group: {base_ref: "refs/heads/trunk", base_sha: $base, head_sha: $head}}' > "$RUNNER_TEMP/event.json"
+    : > "$RUNNER_TEMP/group"
+    PATH="$RUNNER_TEMP/bin:$PATH" GITHUB_REPOSITORY=woocommerce/plugin READ_CHANGELOG_LABELS=true \
+        GITHUB_EVENT_PATH="$RUNNER_TEMP/event.json" GITHUB_OUTPUT="$RUNNER_TEMP/group" \
+        node "$root/actions/read-merge-group/queue.cjs"
+    MERGE_GROUP_ENTRIES=$(sed -n 's/^entries=//p' "$RUNNER_TEMP/group")
+}
+
 export MERGE_GROUP_ENTRIES
-MERGE_GROUP_ENTRIES=$(jq -nc --arg base "$base" --arg feature "$feature" --arg docs "$docs" --arg release "$release" '[
-    { number: 1, base: $base, head: $feature, release: false, changelog: "require" },
-    { number: 2, base: $feature, head: $docs, release: false, changelog: "optional" },
-    { number: 3, base: $docs, head: $release, release: true, changelog: "skip" }
-]')
+resolve_group "$docs"
+grep -qx 'check-changelog=false' "$RUNNER_TEMP/group"
+jq -e 'map(.changelog) == ["skip"]' <<< "$MERGE_GROUP_ENTRIES" > /dev/null
+
+resolve_group "$base"
+grep -qx 'check-changelog=true' "$RUNNER_TEMP/group"
+jq -e 'map(.changelog) == ["require", "optional", "skip"]' <<< "$MERGE_GROUP_ENTRIES" > /dev/null
 bash "$validator" version
 bash "$validator" changelog
 test "$(git rev-parse HEAD)" = "$release"

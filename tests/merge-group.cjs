@@ -90,21 +90,74 @@ test( 'proves the missing prefix is reachable from the exact target and follows 
 	assert.equal( alreadyOnTarget( gh, repo, ref, groupBase, prefix ), false );
 } );
 
-test( 'merge-group E2E only schedules suites whose setup can run without private dependencies', () => {
-	const workflow = readFileSync( `${ __dirname }/../.github/workflows/plugin-pr-ci.yml`, 'utf8' );
-	const policy = workflow.match( /^        queue-e2e: \$\{\{ (.+) \}\}$/m )?.[ 1 ];
-	assert.ok( policy );
-	const select = ( prPrivatePlugins, e2ePrivatePlugins ) => runInNewContext( policy, {
-		fromJSON: JSON.parse,
-		steps: { config: { outcome: 'success', outputs: { json: JSON.stringify( {
-			pullRequests: { privatePlugins: prPrivatePlugins },
-			e2e: { privatePlugins: e2ePrivatePlugins },
-		} ) } } },
-	} );
+const workflow = readFileSync( `${ __dirname }/../.github/workflows/plugin-pr-ci.yml`, 'utf8' );
+const expected = workflow.match( /CI_EXPECTED: >-\n( +\{[\s\S]*?\n +\})/ )[ 1 ];
+const verdict = workflow.split( "node <<'NODE'\n" )[ 1 ].split( '\n            NODE' )[ 0 ];
 
-	assert.equal( select( false, false ), true );
-	assert.equal( select( true, true ), false );
-	assert.equal( select( true, false ), false );
-	assert.equal( select( false, true ), false );
-	assert.equal( workflow.match( /github.event_name == 'merge_group' && needs.config.outputs.queue-e2e == 'true'/g )?.length, 2 );
-} );
+for ( const [ scenario, changes, jobs, { prPrivate = false, e2ePrivate = false, draft } = {} ] of [
+	[ 'PHP', [ 'php', 'product' ], [ 'php-lint', 'phpstan', 'php-tests', 'build_project', 'plugin-check', 'e2e-tests' ] ],
+	[ 'frontend', [ 'frontend', 'product' ], [ 'js-lint', 'build_project', 'plugin-check', 'e2e-tests' ] ],
+	[ 'Markdown', [ 'docs' ], [ 'js-lint' ] ],
+	[ 'private PR setup', [ 'php', 'product' ], [ 'php-lint', 'phpstan', 'php-tests', 'build_project', 'plugin-check' ], { prPrivate: true } ],
+	[ 'private E2E', [ 'product' ], [ 'build_project', 'plugin-check' ], { e2ePrivate: true } ],
+	[ 'both private', [ 'product' ], [ 'build_project', 'plugin-check' ], { prPrivate: true, e2ePrivate: true } ],
+	[ 'ready PR', [ 'php', 'product' ], [ 'php-lint', 'phpstan', 'php-tests', 'build_project', 'plugin-check', 'e2e-tests' ], { draft: false } ],
+	[ 'draft PR', [ 'php', 'product' ], [ 'php-lint', 'phpstan' ], { draft: true } ],
+] ) {
+	test( `CI schedules and requires the expected jobs for ${ scenario }`, () => {
+		const json = JSON.stringify( {
+			capabilities: { js: true, phpunit: true, integration: true, pluginCheck: true, e2e: true, qit: true },
+			pullRequests: { privatePlugins: prPrivate },
+			e2e: { privatePlugins: e2ePrivate },
+		} );
+		const config = { result: 'success', outputs: { json } };
+		const outputs = Object.fromEntries( changes.map( ( key ) => [ key, 'true' ] ) );
+		const github = draft === undefined
+			? { event_name: 'merge_group', event: {}, repository: repo }
+			: { event_name: 'pull_request', event: { pull_request: { draft, head: { repo: { full_name: repo } } } }, repository: repo };
+		// These workflow conditions use boolean operators and string comparisons shared with JS.
+		const evaluate = ( expression ) => runInNewContext( expression.replaceAll( '.queue-e2e', "['queue-e2e']" ), {
+			github,
+			fromJSON: JSON.parse,
+			cancelled: () => false,
+			steps: { config: { outcome: 'success', outputs: { json } } },
+			needs: { changes: { result: 'success', outputs }, config },
+		} );
+		const env = { READY: String( evaluate( workflow.match( /^        READY: \$\{\{ (.+) \}\}$/m )[ 1 ] ) ) };
+		const detectQit = workflow.match( /id: qit\n +if: (.+)/ )[ 1 ];
+		assert.equal( runInNewContext( detectQit, { env } ), ! draft );
+		outputs.ready = runInNewContext( workflow.match( /^        ready: \$\{\{ (.+) \}\}$/m )[ 1 ], { env } );
+		config.outputs[ 'queue-e2e' ] = String( evaluate( workflow.match( /^        queue-e2e: \$\{\{ (.+) \}\}$/m )[ 1 ] ) );
+
+		const required = [ 'changes', 'config', 'spelling', ...jobs ];
+		const policy = JSON.parse( expected.replace( /\$\{\{ (.+?) \}\}/g, ( _, expression ) => evaluate( expression ) ) );
+		assert.deepEqual( Object.keys( policy ).filter( ( job ) => policy[ job ] ).sort(), required.sort() );
+		const results = {};
+		for ( const job of Object.keys( policy ) ) {
+			const block = workflow.split( `\n    ${ job }:\n` )[ 1 ].split( '\n\n' )[ 0 ];
+			const condition = block.match( /^      if: \$\{\{ (.+) \}\}$/m );
+			const runs = ! condition || evaluate( condition[ 1 ] );
+			assert.equal( runs, required.includes( job ), job );
+			results[ job ] = { result: runs ? 'success' : 'skipped' };
+		}
+
+		const check = ( outcomes ) => {
+			const process = { env: {
+				CI_EXPECTED: JSON.stringify( policy ),
+				CI_RESULTS: JSON.stringify( outcomes ),
+				CI_FORK_SKIPPED: '{}',
+				CI_DRAFT: draft ? 'true' : 'false',
+			} };
+			runInNewContext( verdict, { process } );
+			return process.exitCode;
+		};
+		if ( draft ) {
+			assert.equal( check( results ), 1 );
+			return;
+		}
+		assert.equal( check( results ), 0 );
+		for ( const job of jobs ) {
+			assert.equal( check( { ...results, [ job ]: { result: 'skipped' } } ), 1, job );
+		}
+	} );
+}

@@ -1,5 +1,19 @@
 name: Report plugin PR checks
 
+# Posts the caller's `Required checks` verdict to Slack. Call it from a job that needs `Required
+# checks`, and move `slack-channel` and `SLACK_WEBHOOK_URL` off the `ci` job.
+#
+#   notify:
+#     needs: required
+#     if: ${{ !cancelled() }}
+#     permissions: {}
+#     uses: woocommerce/.github/.github/workflows/plugin-pr-notify.yml@<commit SHA>
+#     with:
+#       result: ${{ needs.required.result }}
+#       slack-channel: '#team-ci'
+#     secrets:
+#       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
 on:
   workflow_call:
     inputs:

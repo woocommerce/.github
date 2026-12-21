@@ -21,6 +21,8 @@ class GuardTest(unittest.TestCase):
         }
         self.permission = "read"
         self.author_id = 12
+        self.sender = self.pr["user"]
+        self.sender_permission = "write"
         self.files = [{"filename": ".github/workflows/build.yml", "status": "modified"}]
         self.count = None
         self.writes = []
@@ -32,6 +34,8 @@ class GuardTest(unittest.TestCase):
             return "{}"
         if url == "repos/org/project/collaborators/author/permission":
             return json.dumps({"permission": self.permission, "user": {"id": self.author_id}})
+        if url == "repos/org/project/collaborators/pusher/permission":
+            return json.dumps({"permission": self.sender_permission, "user": {"id": 34}})
         if url == "repos/org/project/pulls/42":
             count = len(self.files) if self.count is None else self.count
             return json.dumps(dict(self.pr, changed_files=count))
@@ -41,7 +45,7 @@ class GuardTest(unittest.TestCase):
         self.fail(url)
 
     def check(self):
-        event = json.dumps({"pull_request": self.pr, "sender": {"login": "maintainer"}})
+        event = json.dumps({"pull_request": self.pr, "sender": self.sender})
         env = {"GITHUB_EVENT_PATH": "event.json", "GITHUB_REPOSITORY": "org/project"}
         with (
             patch.dict(os.environ, env, clear=True),
@@ -66,6 +70,24 @@ class GuardTest(unittest.TestCase):
         self.pr["head"]["repo"] = self.pr["base"]["repo"]
         self.files = [{"filename": ".github/CODEOWNERS", "status": "modified"}]
         self.assertEqual(self.check(), 0)
+        self.assertFalse(self.writes)
+
+    def test_fork_exemption_requires_both_writers(self):
+        self.sender = {"login": "pusher", "id": 34}
+        self.permission = "write"
+        self.assertEqual(self.check(), 0)
+        self.assertFalse(self.writes)
+        for author, sender in (("write", "read"), ("read", "write")):
+            with self.subTest(author=author, sender=sender):
+                self.permission, self.sender_permission = author, sender
+                self.writes.clear()
+                self.assertNotEqual(self.check(), 0)
+                self.assertIn(("PATCH", "repos/org/project/pulls/42", "state=closed"), self.writes)
+
+    def test_unverified_sender_blocks_without_closing(self):
+        self.permission = "write"
+        for self.sender in (None, {"login": "pusher", "id": 99}):
+            self.assertNotEqual(self.check(), 0)
         self.assertFalse(self.writes)
 
     def test_protected_paths_across_pages(self):
@@ -108,10 +130,10 @@ class GuardTest(unittest.TestCase):
         self.assertIn("Incomplete file list", self.check())
         self.permission = "unknown"
         self.count = None
-        self.assertNotEqual(self.check(), 0)
+        self.assertIn("Unknown contributor permission", self.check())
         self.permission = "write"
         self.author_id = 99
-        self.assertNotEqual(self.check(), 0)
+        self.assertIn("identity", self.check())
         self.assertFalse(self.writes)
 
     def test_closed_pr_is_left_alone(self):

@@ -112,11 +112,11 @@ class GuardTest(unittest.TestCase):
                     self.files = [{"filename": str(i), "status": "modified"} for i in range(100)]
                     self.files.insert(position, change)
                     self.assertNotEqual(self.check(), 0)
-                    comment, close = self.writes
+                    close, comment = self.writes
+                    self.assertEqual(close, ("PATCH", "repos/org/project/pulls/42", "state=closed"))
                     self.assertEqual(comment[:2], ("POST", "repos/org/project/issues/42/comments"))
                     self.assertIn("new PR", comment[2])
                     self.assertNotIn("reopen", comment[2].lower())
-                    self.assertEqual(close, ("PATCH", "repos/org/project/pulls/42", "state=closed"))
 
     def test_file_list_limit(self):
         self.files = [{"filename": str(i), "status": "modified"} for i in range(3000)]
@@ -150,47 +150,32 @@ class GuardTest(unittest.TestCase):
         self.assertNotEqual(self.check(), 0)
         self.assertFalse(self.writes)
 
-    def test_unstable_base_fails_without_writes(self):
+    def test_failed_close_leaves_no_comment(self):
         original = self.github
 
-        def advance_each_time(command):
-            result = original(command)
-            if "/files?" in command[2]:
-                self.pr["base"]["sha"] += "-next"
-            return result
+        def fail_close(command):
+            if command[4] == "PATCH":
+                raise subprocess.CalledProcessError(1, command)
+            return original(command)
 
-        self.github = advance_each_time
-        self.assertNotEqual(self.check(), 0)
+        self.github = fail_close
+        self.assertIn("GitHub API request failed", self.check())
         self.assertFalse(self.writes)
 
-    def test_refresh_diff_when_base_advances(self):
+    def test_pr_changes_during_pagination(self):
         original = self.github
 
-        def advance_base(command):
+        def change_during_read(command):
             result = original(command)
             if "/files?" in command[2]:
-                self.pr["base"]["sha"] = "advanced"
-                self.files = [{"filename": "README.md", "status": "modified"}]
+                self.pr[side][field] = "updated"
             return result
 
-        self.github = advance_base
-        self.assertEqual(self.check(), 0)
-        self.assertFalse(self.writes)
-
-    def test_revision_changes_before_closure(self):
-        original = self.github
-
-        def push_after_comment(command):
-            result = original(command)
-            if self.writes:
-                self.pr[side]["sha"] = "updated"
-            return result
-
-        self.github = push_after_comment
-        for side in ("head", "base"):
-            self.writes.clear()
-            self.assertNotEqual(self.check(), 0)
-            self.assertEqual([method for method, _, _ in self.writes], ["POST"])
+        self.github = change_during_read
+        for side, field in (("head", "sha"), ("base", "ref")):
+            with self.subTest(side=side):
+                self.assertIn("PR changed", self.check())
+                self.assertFalse(self.writes)
 
 
 if __name__ == "__main__":

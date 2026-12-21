@@ -94,31 +94,25 @@ jobs:
                   for name in paths
               )
 
-          # A busy base branch can advance during pagination. Retry once with a fresh diff.
-          snapshot = current_pr()
-          for attempt in range(2):
-              count = snapshot["changed_files"]
-              if count > 3000:
-                  raise SystemExit("GitHub limits the file list to 3,000 files. Review manually.")
-              names = []
-              restricted = False
-              for page in range(1, (count + 99) // 100 + 1):
-                  for file in api(f"{path}/files?per_page=100&page={page}"):
-                      names.append(file["filename"])
-                      restricted = restricted or protected(file)
-              latest = current_pr()
-              if latest["base"]["sha"] == snapshot["base"]["sha"]:
-                  if not (len(names) == len(set(names)) == count == latest["changed_files"]):
-                      raise SystemExit("Incomplete file list. Cannot verify this PR.")
-                  break
-              snapshot = latest
-          else:
-              raise SystemExit("Base branch kept changing. Re-run this check.")
+          count = current_pr()["changed_files"]
+          if count > 3000:
+              raise SystemExit("GitHub limits the file list to 3,000 files. Review manually.")
+          names = []
+          restricted = False
+          for page in range(1, (count + 99) // 100 + 1):
+              for file in api(f"{path}/files?per_page=100&page={page}"):
+                  names.append(file["filename"])
+                  restricted = restricted or protected(file)
+
+          # Recheck the head, target branch and file count before acting on the diff.
+          if not (len(names) == len(set(names)) == count == current_pr()["changed_files"]):
+              raise SystemExit("Incomplete file list. Cannot verify this PR.")
           if not restricted:
               raise SystemExit(0)
 
+          api(path, "PATCH", state="closed")
           api(f"issues/{number}/comments", "POST", body=(
-              "Thanks for taking the time to contribute! We're automatically closing this PR "
+              "Thanks for taking the time to contribute! We closed this PR automatically "
               "because it changes protected repository files.\n\n"
               "These files can control what code runs in CI and who gets asked to review changes. "
               "For security, only contributors with write access to this repository can change "
@@ -129,7 +123,4 @@ jobs:
               "Maintainers can then decide whether to follow up separately.\n\n"
               f"Checked commit {pr['head']['sha']}"
           ))
-          if current_pr()["base"]["sha"] != snapshot["base"]["sha"]:
-              raise SystemExit("Base branch changed before closure. Re-run this check.")
-          api(path, "PATCH", state="closed")
           raise SystemExit("Fork PR changes .github/ or CODEOWNERS without write access.")

@@ -8,6 +8,8 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 For fork PRs, both the PR author and the user who triggered the event must have write access to the base repository to change files in the root `.github/` directory (including templates) or any of the three [CODEOWNERS locations](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners#codeowners-file-location) (`.github/CODEOWNERS`, `CODEOWNERS` and `docs/CODEOWNERS`). The workflow matches paths case-insensitively and checks additions, edits, deletions and both sides of renames using API metadata only. Same-repository PRs are exempt.
 
+The guard covers PR templates only under `.github/`. Templates in the repository root or `docs/` go through normal PR review. This repository’s shared actions in [`actions/`](actions/) also fall outside the guard. They run in plugin CI, so changes require [code owner](.github/CODEOWNERS) approval on `trunk`.
+
 On a confirmed violation the workflow closes the PR, posts a comment explaining the policy and fails the check, even in Evaluate mode. Incomplete results fail the check without closing the PR. GitHub runs the check on open, reopen and new commits. Retargeting alone does not trigger it.
 
 The workflow skips its only job before runner assignment for same-repository PRs and `merge_group` events. On branches with a [merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), the required PR check controls admission. The `merge_group` trigger lets GitHub record a skipped check for the combined commit. Fork PRs still need a runner to check permissions.

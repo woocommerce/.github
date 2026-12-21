@@ -67,7 +67,7 @@ zip -q wporg-plugin.zip wporg-plugin/wporg-plugin.php
 cat > fake-bin/curl <<'BASH'
 #!/usr/bin/env bash
 while [[ $# -gt 0 && $1 != --output ]]; do shift; done
-[[ $3 == https://downloads.wordpress.org/plugin/wporg-plugin.latest-stable.zip ]]
+[[ $3 == https://downloads.wordpress.org/plugin/wporg-plugin.latest-stable.zip ]] || exit 1
 cp "$FIXTURE/wporg-plugin.zip" "$2"
 BASH
 chmod +x fake-bin/curl

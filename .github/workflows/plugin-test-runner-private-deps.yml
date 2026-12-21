@@ -6,7 +6,7 @@ name: Test Runner (private dependencies)
 # `run-name`, and passes every input on.
 #
 # Like plugin-test-runner.yml, except that the private plugins of PHPUnit, the integration suite and
-# E2E come from the private dependencies broker instead of ORG_DOWNLOADS, through
+# E2E come from the private dependencies broker, through
 # plugin-phpunit-private-deps.yml and plugin-e2e-private-deps.yml. They must be in the caller's
 # .github/a8c-apps.json, the unit suite's included. The README's plugin-pr-ci-private-deps.yml
 # section has the setup.

@@ -37,3 +37,52 @@ DEPS="$fixture/deps" RUNNER_TEMP="$fixture" GITHUB_ENV="$fixture/env" PLUGINS=''
 cmp example/example.php plugins/example/example.php
 cd - > /dev/null
 cp "$fixture/plugin-zips/example.zip" "$output"
+
+# Plain PHPUnit: release, all-plugins and unknown-source plugins fail the leg, and WordPress.org plugins download
+# through the action with no cache key, which rejects a pinned version.
+cd "$fixture"
+awk '
+    /^      - name: Require WordPress.org plugins$/ { step = 1; next }
+    step && /^      - name: / { exit }
+    step && /^        run: \|$/ { run = 1; next }
+    run && /^          / { print substr($0, 11) }
+' "$root/.github/workflows/plugin-phpunit.yml" > require-wporg.sh
+test -s require-wporg.sh
+plugins='[{"slug":"wporg-plugin","source":"wordpress.org","suites":["integration"],"dirEnv":"WPORG_PLUGIN_DIR","requireEnv":"WPORG_PLUGIN_REQUIRED","hookOnly":false},{"slug":"release-plugin","source":"release","suites":["unit"]}]'
+SUITE=integration PLUGINS="$plugins" bash -e require-wporg.sh
+if SUITE=unit PLUGINS="$plugins" bash -e require-wporg.sh > log; then
+    echo 'Expected plain PHPUnit to reject a release plugin.' >&2
+    exit 1
+fi
+grep -Fq '::error::release-plugin comes from a private repository: use the -private-deps variant' log
+if SUITE=unit PLUGINS='[{"slug":"odd-plugin","source":"elsewhere","suites":["unit"]}]' bash -e require-wporg.sh > log; then
+    echo 'Expected plain PHPUnit to reject an unknown source.' >&2
+    exit 1
+fi
+grep -Fqx '::error::Unknown source for odd-plugin.' log
+
+mkdir -p wporg-plugin fake-bin
+echo '<?php' > wporg-plugin/wporg-plugin.php
+zip -q wporg-plugin.zip wporg-plugin/wporg-plugin.php
+cat > fake-bin/curl <<'BASH'
+#!/usr/bin/env bash
+while [[ $# -gt 0 && $1 != --output ]]; do shift; done
+[[ $3 == https://downloads.wordpress.org/plugin/wporg-plugin.latest-stable.zip ]] || exit 1
+cp "$FIXTURE/wporg-plugin.zip" "$2"
+BASH
+chmod +x fake-bin/curl
+rm -rf plugins plugin-zips
+: > env
+PATH="$fixture/fake-bin:$PATH" FIXTURE="$fixture" DEPS='' RUNNER_TEMP="$fixture" GITHUB_ENV="$fixture/env" \
+    SUITE=integration PLUGINS="$plugins" VERSIONS='{}' bash "$root/actions/unpack-private-dependencies/unpack.sh"
+cmp wporg-plugin/wporg-plugin.php plugins/wporg-plugin/wporg-plugin.php
+grep -Fqx "WPORG_PLUGIN_DIR=$fixture/plugins/wporg-plugin" env
+grep -Fqx WPORG_PLUGIN_REQUIRED=1 env
+if PATH="$fixture/fake-bin:$PATH" FIXTURE="$fixture" DEPS='' RUNNER_TEMP="$fixture" GITHUB_ENV="$fixture/env" \
+    SUITE=integration PLUGINS="$plugins" VERSIONS='{"wporg-plugin":"1.0.0"}' \
+    bash "$root/actions/unpack-private-dependencies/unpack.sh" > log 2>&1; then
+    echo 'Expected a pinned WordPress.org plugin to fail.' >&2
+    exit 1
+fi
+grep -Fq '::error::wporg-plugin: a leg can pin only release plugins.' log
+cd - > /dev/null

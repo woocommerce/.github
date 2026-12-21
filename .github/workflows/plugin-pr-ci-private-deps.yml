@@ -10,7 +10,7 @@ name: Pull request CI
 #
 # This workflow gates PHP integrations on config.woo.capabilities.integration independently of
 # the E2E setting config.woo.pullRequests.privatePlugins. Both suites get private plugins from the
-# private dependencies broker instead of ORG_DOWNLOADS: they must be in the caller's
+# private dependencies broker: they must be in the caller's
 # .github/a8c-apps.json, and bin/hooks/e2e-prepare.sh must take them from WOO_PRIVATE_PLUGINS_DIR
 # or WOO_PRIVATE_PLUGIN_ZIPS_DIR (plugin-e2e-private-deps.yml). PHPStan gets the private stubs the same
 # way (plugin-phpstan-private-deps.yml).

@@ -16,7 +16,6 @@ name: Test Runner
 #       slack-channel: '#team-ci'
 #       ...
 #     secrets:
-#       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 #       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
 #       ...
 
@@ -57,9 +56,6 @@ on:
         type: string
         required: true
     secrets:
-      # Private plugin downloads (PHPStan stubs, PHPUnit, E2E). Fork pull requests never receive it.
-      ORG_DOWNLOADS:
-        required: false
       # QIT partner credentials.
       ORG_PARTNER_USER:
         required: false
@@ -103,8 +99,6 @@ jobs:
           wc-version: ${{ inputs.wc-version != 'latest' && inputs.wc-version != 'stable' && inputs.wc-version || '' }}
           php-version: ${{ fromJSON(needs.config.outputs.plan).php }}
           trusted-plugins: true
-        secrets:
-          ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     integration-tests:
         if: ${{ contains(fromJSON(needs.config.outputs.plan).jobs, 'integration-tests') }}
@@ -117,8 +111,6 @@ jobs:
           wc-version: ${{ inputs.wc-version != 'latest' && inputs.wc-version != 'stable' && inputs.wc-version || '' }}
           php-version: ${{ fromJSON(needs.config.outputs.plan).php }}
           trusted-plugins: true
-        secrets:
-          ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     build_project:
         if: ${{ contains(fromJSON(needs.config.outputs.plan).jobs, 'build_project') }}
@@ -190,8 +182,6 @@ jobs:
           wc-version: ${{ inputs.wc-version != 'latest' && inputs.wc-version != 'stable' && inputs.wc-version || '' }}
           php-version: ${{ inputs.php-version }}
           trusted-plugins: true
-        secrets:
-          ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     results:
         if: ${{ !cancelled() && !failure() }}

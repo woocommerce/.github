@@ -19,8 +19,6 @@ name: Pull request CI
 #     with:
 #       # Before enabling, see the local CI receipts opt-in requirements in README.md.
 #       local-ci-receipts: true
-#     secrets:
-#       ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
 on:
   workflow_call:
@@ -34,9 +32,6 @@ on:
         type: string
         required: false
     secrets:
-      # Private plugin downloads (PHPStan stubs, PHPUnit, E2E). Fork pull requests never receive it.
-      ORG_DOWNLOADS:
-        required: false
       # Slack webhook for callers that set slack-channel.
       SLACK_WEBHOOK_URL:
         required: false
@@ -166,8 +161,6 @@ jobs:
       uses: ./.github/workflows/plugin-phpstan.yml
       with:
         local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
-      secrets:
-        ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     js-lint:
       name: JS Linting
@@ -231,9 +224,10 @@ jobs:
         wp-version: ${{ needs.config.outputs.WP_VERSION }}
         php-version: ${{ needs.config.outputs.PHP_VERSION }}
 
-    # config.woo.pullRequests.privatePlugins: the suite needs private plugins in every run, so
-    # same-repository pull requests download them (Dependabot needs ORG_DOWNLOADS as a Dependabot
-    # secret) and fork pull requests, which never receive secrets, skip it with a warning below.
+    # config.woo.pullRequests.privatePlugins: the suite needs its plugins in every run, so
+    # fork pull requests skip it with a warning below. This workflow downloads only
+    # WordPress.org plugins: a run that needs a private one fails, use
+    # plugin-pr-ci-private-deps.yml.
     integration-tests:
       name: PHP integration
       needs: [changes, config]
@@ -245,8 +239,6 @@ jobs:
         wp-version: ${{ needs.config.outputs.WP_VERSION }}
         php-version: ${{ needs.config.outputs.PHP_VERSION }}
         trusted-plugins: true
-      secrets:
-        ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     build_project:
       name: Package
@@ -272,8 +264,6 @@ jobs:
         wp-version: ${{ needs.config.outputs.WP_VERSION }}
         php-version: ${{ needs.config.outputs.PHP_VERSION }}
         trusted-plugins: ${{ fromJSON(needs.config.outputs.json).pullRequests.privatePlugins }}
-      secrets:
-        ORG_DOWNLOADS: ${{ secrets.ORG_DOWNLOADS }}
 
     # The verdict behind the caller's `Required checks`. It fails when any
     # applicable check failed, was cancelled, is missing or was skipped
@@ -341,7 +331,7 @@ jobs:
             }
             for (const [job, skipped] of Object.entries(JSON.parse(process.env.CI_FORK_SKIPPED))) {
               if (skipped) {
-                console.log(`::warning title=Skipped for fork PR::${job} needs private plugin downloads, which fork PRs cannot access. Run it from a branch in this repository before merging.`);
+                console.log(`::warning title=Skipped for fork PR::${job} needs private plugins: use plugin-pr-ci-private-deps.yml.`);
               }
             }
             if (process.env.CI_DRAFT === 'true') {

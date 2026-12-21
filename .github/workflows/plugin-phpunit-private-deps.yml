@@ -1,7 +1,7 @@
 name: PHP Unit Tests
 
-# plugin-phpunit.yml with the private plugins taken from the private dependencies broker's cache
-# instead of downloaded with ORG_DOWNLOADS. The caller runs the broker's `deps` job and passes its
+# plugin-phpunit.yml with the private plugins taken from the private dependencies broker's cache.
+# The caller runs the broker's `deps` job and passes its
 # cache key; every release and all-plugins plugin in config.woo.privatePlugins must be in the
 # caller's .github/a8c-apps.json:
 # https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md

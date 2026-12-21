@@ -75,11 +75,11 @@ jobs:
               return current
 
           def protected(file):
-              paths = [file["filename"]]
+              paths = [file["filename"].lower()]
               if file["status"] == "renamed":
-                  paths.append(file["previous_filename"])
+                  paths.append(file["previous_filename"].lower())
               return any(
-                  name.split("/", 1)[0] == ".github" or name in ("CODEOWNERS", "docs/CODEOWNERS")
+                  name.split("/", 1)[0] == ".github" or name in ("codeowners", "docs/codeowners")
                   for name in paths
               )
 

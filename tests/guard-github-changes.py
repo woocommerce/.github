@@ -68,7 +68,7 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.check(), 0)
         self.assertFalse(self.writes)
 
-    def test_protected_paths_on_second_page(self):
+    def test_protected_paths_across_pages(self):
         for change in (
             {"filename": ".github/CODEOWNERS", "status": "removed"},
             {"filename": "CODEOWNERS", "status": "modified"},
@@ -80,19 +80,32 @@ class GuardTest(unittest.TestCase):
             {"filename": "a", "status": "renamed", "previous_filename": ".github/a"},
             {"filename": ".github", "status": "added"},
             {"filename": "a", "status": "renamed", "previous_filename": ".github"},
+            {"filename": ".GitHub/CODEOWNERS", "status": "added"},
+            {"filename": "codeowners", "status": "added"},
+            {"filename": "owners", "status": "renamed", "previous_filename": "Docs/CodeOwners"},
         ):
-            self.writes.clear()
-            self.files = [{"filename": str(i), "status": "modified"} for i in range(100)] + [change]
-            self.assertNotEqual(self.check(), 0)
-            comment, close = self.writes
-            self.assertEqual(comment[:2], ("POST", "repos/org/project/issues/42/comments"))
-            self.assertIn("new PR", comment[2])
-            self.assertNotIn("reopen", comment[2].lower())
-            self.assertEqual(close, ("PATCH", "repos/org/project/pulls/42", "state=closed"))
+            for position in (0, 100):
+                with self.subTest(change=change, position=position):
+                    self.writes.clear()
+                    self.files = [{"filename": str(i), "status": "modified"} for i in range(100)]
+                    self.files.insert(position, change)
+                    self.assertNotEqual(self.check(), 0)
+                    comment, close = self.writes
+                    self.assertEqual(comment[:2], ("POST", "repos/org/project/issues/42/comments"))
+                    self.assertIn("new PR", comment[2])
+                    self.assertNotIn("reopen", comment[2].lower())
+                    self.assertEqual(close, ("PATCH", "repos/org/project/pulls/42", "state=closed"))
+
+    def test_file_list_limit(self):
+        self.files = [{"filename": str(i), "status": "modified"} for i in range(3000)]
+        self.assertEqual(self.check(), 0)
+        self.files.append({"filename": "extra", "status": "added"})
+        self.assertIn("3,000", str(self.check()))
+        self.assertFalse(self.writes)
 
     def test_block_without_writing(self):
-        for self.count in (2, 3001):
-            self.assertNotEqual(self.check(), 0)
+        self.count = 2
+        self.assertIn("Incomplete file list", self.check())
         self.permission = "unknown"
         self.count = None
         self.assertNotEqual(self.check(), 0)

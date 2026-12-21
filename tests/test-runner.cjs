@@ -83,7 +83,7 @@ for ( const broker of [ false, true ] ) {
 		if ( broker ) {
 			// A run with a broker cache can pass only after the cleanup job has passed.
 			jobs.deps.outputs = { 'cache-key': 'manual-test-cache' };
-			jobs[ 'deps-cleanup' ] = { result: 'failure' };
+			jobs[ 'deps-cleanup' ] = { result: 'cancelled' };
 			assert.equal( run(), 1 );
 			jobs[ 'deps-cleanup' ].result = 'skipped';
 			assert.equal( run(), 1 );

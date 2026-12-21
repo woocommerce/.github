@@ -257,6 +257,7 @@ jobs:
               SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
             with:
                 slack-channel: ${{ inputs.slack-channel }}
+                # Slack uses its neutral colour for the queued QIT status.
                 status: ${{ needs.qit-tests.outputs.submitted == 'true' && 'submitted' || 'success' }}
                 message: >-
                   Test Runner Workflow <{{workflowUrl}}|{{workflow}}> with run ID <{{workflowRunUrl}}|{{runId}}>

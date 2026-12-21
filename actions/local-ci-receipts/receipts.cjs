@@ -11,6 +11,7 @@ const js = 'CI / JS Linting / JavaScript';
 const phpstan = 'CI / PHPStan / phpstan';
 const fixedJobs = new Map([
 	[js, {type: 'js'}],
+	['CI / QIT package / check', {type: 'qit-package'}],
 	[phpstan, {type: 'phpstan', phpVersion: '8.4'}],
 	['CI / Spelling / Check for typos', {type: 'spelling'}],
 ]);
@@ -21,6 +22,12 @@ function jobSpec(name) {
 		const [, label, phpVersion] = matrixJob;
 		return {type: label === 'Coding standards' ? 'php-lint' : 'php-isolated', phpVersion};
 	}
+	// The PHPUnit workflow also checks the exact resolved label and the leg's
+	// provisioning and coverage requirements before accepting a decision.
+	const unit = /^CI \/ PHP \/ PHP ([0-9]+\.[0-9]+) \/ WP [^/]+ \/ WC .+$/.exec(name);
+	if (unit) {
+		return {type: 'phpunit', phpVersion: unit[1]};
+	}
 	return fixedJobs.get(name);
 }
 
@@ -28,6 +35,7 @@ function ruleFor(config, name) {
 	const job = jobSpec(name);
 	return job && config.eligible.find((rule) => {
 		return rule.type === job.type &&
+			(job.type !== 'phpunit' || rule.image) &&
 			(!rule.namePrefix || name.startsWith(rule.namePrefix)) &&
 			!(rule.exclude || []).some((text) => name.includes(text)) &&
 			Object.entries(rule.match || {}).every(([key, choices]) => {
@@ -166,8 +174,11 @@ async function collect({context, github, disabled, frontend, privatePhpstan}) {
 	}
 	if (decisions[phpstan]) {
 		const stubs = JSON.parse(await rawFile('tools/php-stubs/composer.json', context.sha));
-		// Public stubs use the default Composer repository; custom sources run in CI.
-		if (stubs?.repositories) {
+		// Match the extension planner: only the default Packagist source is public.
+		const {repositories = []} = stubs ?? {};
+		if (!repositories || typeof repositories !== 'object' ||
+			!Object.values(repositories).every(source => source?.type === 'composer' &&
+				['https://repo.packagist.org', 'https://repo.packagist.org/'].includes(source.url))) {
 			delete decisions[phpstan];
 		}
 	}

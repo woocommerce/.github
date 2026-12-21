@@ -10,7 +10,7 @@ inputs:
     required: false
     default: 'true'
   private-phpstan:
-    description: Whether PHPStan runs in the private-dependencies workflow.
+    description: Whether PHPStan requires broker-provided stubs.
     required: false
     default: 'false'
   decision:

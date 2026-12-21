@@ -161,7 +161,7 @@ for (const [label, opts] of [
 	['JS tests declare coverage', {jobName: js, jsCoverage: true}],
 	['JS tests have no coverage declaration', {jobName: js}],
 	['JS tests have a non-boolean coverage declaration', {jobName: js, jsCoverage: 'false'}],
-	['private-deps CI owns PHPStan even without private stubs', {jobName: phpstan, privatePhpstan: true}],
+	['PHPStan needs private stubs', {jobName: phpstan, privatePhpstan: true}],
 	['PHPStan uses a private repository', {jobName: phpstan, stubManifest: {repositories: [{type: 'vcs'}]}}],
 ]) {
 	test(`falls back to GitHub Actions for ${label}`, async () => {
@@ -277,8 +277,8 @@ test('receipt names match the plugin workflows', () => {
 			wired.add(fixed ?? matrix.replace('{0}', '8.4'));
 		}
 	}
-	assert.deepEqual(wired, new Set([codingStandards, isolated, js, phpstan, spelling]));
-	assert.deepEqual(new Set(fixedJobNames), new Set([js, phpstan, spelling]));
+	assert.deepEqual(wired, new Set([codingStandards, isolated, js, phpstan, spelling, qit]));
+	assert.deepEqual(new Set(fixedJobNames), new Set([js, phpstan, spelling, qit]));
 });
 
 test('PR CI looks up receipts only on opted-in same-repo PRs without workflow changes', () => {
@@ -319,3 +319,72 @@ test('PR CI scopes job permissions except for the checkout-free receipt lookup',
 		}
 	}
 });
+
+const qit = 'CI / QIT package / check';
+const unit = 'CI / PHP / PHP 8.4 / WP latest / WC latest / WC_ORDER_DATASTORE=cpt';
+const unitRule = {type: 'phpunit', match: {phpVersion: '8.4'}, image: 'php84'};
+for (const [label, jobName, rule, accepted] of [
+	['QIT package validation', qit, {type: 'qit-package'}, true],
+	['a fully labelled PHPUnit leg', unit, unitRule, true],
+	['a different PHPUnit runtime', unit.replace('8.4', '7.4'), unitRule, false],
+	['a PHPUnit rule without a dedicated image', unit, {type: 'phpunit'}, false],
+	['broker integration', unit.replace('PHP /', 'PHP integration /'), unitRule, false],
+	['the PHPUnit planner', 'CI / PHP / Plan PHPUnit legs', unitRule, false],
+]) {
+	test(label, async () => {
+		const fixture = setup({jobName, config: {eligible: [rule]}});
+		await fixture.run();
+		assert.deepEqual(JSON.parse(fixture.outputs.receipts), accepted ? {[jobName]: {id: 42, substituted: true}} : {});
+	});
+}
+
+test('the private caller checks actual stub requirements and keeps public PHPStan eligible', () => {
+	const source = workflowSource('plugin-pr-ci-private-deps.yml');
+	assert.match(source, /private-phpstan: \$\{\{ needs.changes.outputs.private-stubs/);
+	assert.match(source.split('\n    phpstan:')[1].split('\n    js-lint:')[0], /local-ci-decisions:/);
+});
+
+test('both PR workflows pass decisions to PHP and QIT even when lookup is skipped', () => {
+	for (const filename of prWorkflows) {
+		for (const job of ['php-tests', 'qit-package']) {
+			const block = workflowSource(filename).split('\n    ' + job + ':')[1].split(/\n    [\w-]+:/)[0];
+			assert.match(block, /needs: \[changes, config, local-ci\]/);
+			assert.ok(block.includes("!cancelled() && needs.changes.result == 'success' && needs.config.result == 'success'"));
+			assert.ok(block.includes("local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}"));
+		}
+	}
+});
+
+test('only the exact ordinary PHPUnit leg can substitute and samples still run', () => {
+	const source = workflowSource('plugin-phpunit.yml');
+	const filter = source.match(/if \[\[ \$LOCAL_CI != [^\n]+\n([\s\S]*?)\n          fi/)[1];
+	const leg = {label: unit.slice('CI / PHP / '.length), provision: 'install', coverage: false, pluginVersions: {}};
+	const others = [
+		{...leg, label: leg.label.replace('cpt', 'hpos')},
+		{...leg, coverage: true},
+		{...leg, provision: 'hook'},
+		{...leg, pluginVersions: {bookings: '1.2.3'}},
+	];
+	for (const decision of [{substituted: true, id: 1}, {substituted: false, kind: 'sample', id: 2}]) {
+		const output = require('node:child_process').execFileSync('bash', ['-ec', filter + '\necho "$matrix"'], {
+			env: {...process.env, matrix: JSON.stringify([leg, ...others]), LOCAL_CI: JSON.stringify({[unit]: decision})},
+		});
+		const [first, ...rest] = JSON.parse(output);
+		assert.deepEqual(first.localCi, decision);
+		assert.ok(rest.every(row => !row.localCi));
+	}
+});
+
+for (const [label, repositories, eligible] of [
+	['empty list', [], true],
+	['explicit Packagist', {public: {type: 'composer', url: 'https://repo.packagist.org/'}}, true],
+	['malformed sources', null, false],
+	['a local package', [{type: 'path', url: 'package'}], false],
+	['a private Composer registry', [{type: 'composer', url: 'https://example.org'}], false],
+]) {
+	test('PHPStan stub sources: ' + label, async () => {
+		const fixture = setup({jobName: phpstan, stubManifest: {repositories}});
+		await fixture.run();
+		assert.equal(Boolean(JSON.parse(fixture.outputs.receipts)[phpstan]?.substituted), eligible);
+	});
+}

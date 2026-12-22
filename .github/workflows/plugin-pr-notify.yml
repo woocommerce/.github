@@ -40,11 +40,11 @@ jobs:
           github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
     steps:
       - name: Require a Slack webhook
         shell: bash
-        env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         run: |
           if [[ -z "$SLACK_WEBHOOK_URL" ]]; then
             echo "::error::SLACK_WEBHOOK_URL is required when slack-channel is configured."
@@ -53,8 +53,6 @@ jobs:
       - uses: $/actions/notify-slack
         continue-on-error: true
         timeout-minutes: 1
-        env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         with:
           slack-channel: ${{ inputs.slack-channel }}
           status: ${{ inputs.result }}

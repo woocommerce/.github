@@ -391,6 +391,20 @@ test('only the exact ordinary PHPUnit leg can substitute and samples still run',
 	}
 });
 
+test('receipts only skip the step that runs the check when substituted', () => {
+	const decision = (name) => `fromJSON(inputs.local-ci-decisions)['${name}'].substituted != true`;
+	for (const [filename, command, guard] of [
+		['plugin-phpunit.yml', 'name: Run PHPUnit', 'matrix.localCi.substituted != true'],
+		['plugin-check-qit-package.yml', 'qit-prepare.sh" check', decision('CI / QIT package / check')],
+		['plugin-phpstan-private-deps.yml', 'run: composer phpstan', decision(phpstan)],
+	]) {
+		const step = workflowSource(filename).split(/\n      - /).find((text) => text.includes(command));
+		assert.equal(step.match(/^\s*if: (.+)$/m)[1], '${{ ' + guard + ' }}');
+	}
+	assert.equal(workflowSource('plugin-phpunit.yml').match(/LOCAL_CI: (.+)/)[1],
+		"${{ github.event_name == 'pull_request' && inputs.suite == 'unit' && !inputs.scheduled && !inputs.trusted-plugins && inputs.checkout-ref == '' && inputs.php-version == '' && inputs.wp-version == '' && inputs.wc-version == '' && inputs.local-ci-decisions || '{}' }}");
+});
+
 for (const [label, repositories, eligible] of [
 	['empty list', [], true],
 	['explicit Packagist', {public: {type: 'composer', url: 'https://repo.packagist.org/'}}, true],

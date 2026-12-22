@@ -59,7 +59,7 @@ The `qit-package` rule covers `CI / QIT package / check`. It validates package c
 
 A `phpunit` rule must name an entry in `docker.images` that specifies an image to pull or a build context for the selected PHP runtime. The CLI selects the image. Actions checks the configuration hash and Docker mode, but v1 receipt metadata does not identify the image that actually ran.
 
-The workflow resolves the PHPUnit matrix in Actions and matches each receipt against the full `CI / PHP / <label>` name, including versions, environment and script. Only ordinary pull request unit legs using the standard installer without coverage or plugin overrides can substitute. Version overrides, custom provisioning, integration suites and coverage reports still run in Actions. Sampled jobs run the full suite for that leg, including the repository hook.
+The workflow resolves the PHPUnit matrix in Actions and matches each receipt against the full `CI / PHP / <label>` name, including versions, environment and script. `latest` in a label means the version at the time of the local run, so an old receipt can stand in for a newer release. Only ordinary pull request unit legs using the standard installer without coverage or plugin overrides can substitute. Version overrides, custom provisioning, integration suites and coverage reports still run in Actions. Sampled jobs run the full suite for that leg, including the repository hook.
 
 To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` from the plugin caller. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.
 

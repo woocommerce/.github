@@ -25,7 +25,7 @@ test( 'PR notifier rejects an empty webhook without exposing its value', () => {
 		/^      - name: Require a Slack webhook\n((?: {8}[^\n]*\n)+)      - uses: \$\/actions\/notify-slack$/m
 	);
 	assert.ok( step );
-	assert.match( step[ 1 ], /^          SLACK_WEBHOOK_URL: \$\{\{ secrets\.SLACK_WEBHOOK_URL \}\}$/m );
+	assert.match( workflow, /^    env:\n      SLACK_WEBHOOK_URL: \$\{\{ secrets\.SLACK_WEBHOOK_URL \}\}$/m );
 	assert.doesNotMatch( step[ 1 ], /^        continue-on-error:/m );
 	const script = step[ 1 ].match( /^        run: \|\n((?: {10}[^\n]*\n)+)/m );
 	assert.ok( script );

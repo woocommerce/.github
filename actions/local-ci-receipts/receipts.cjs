@@ -42,9 +42,8 @@ function hasNamedImage(config, name) {
 
 function ruleFor(config, name) {
 	const job = jobSpec(name);
-	return job && config.eligible.find((rule) => {
+	const match = job && config.eligible.find((rule) => {
 		return rule.type === job.type &&
-			(job.type !== 'phpunit' || hasNamedImage(config, rule.image)) &&
 			(!rule.namePrefix || name.startsWith(rule.namePrefix)) &&
 			!(rule.exclude || []).some((text) => name.includes(text)) &&
 			Object.entries(rule.match || {}).every(([key, choices]) => {
@@ -52,6 +51,11 @@ function ruleFor(config, name) {
 					[].concat(choices).map(String).includes(job.phpVersion);
 			});
 	});
+	// The CLI selects the first matching rule before choosing its image.
+	if (match?.type === 'phpunit' && !hasNamedImage(config, match.image)) {
+		return undefined;
+	}
+	return match;
 }
 
 function metadata(externalId) {

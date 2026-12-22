@@ -340,6 +340,16 @@ for (const [label, jobName, rule, accepted] of [
 	});
 }
 
+test('PHPUnit falls back to Actions when the first matching rule has no named image', async () => {
+	const eligible = [
+		{type: 'phpunit', id: 'default', sampleRate: 100},
+		{...unitRule, id: 'named', sampleRate: 0},
+	];
+	const fixture = setup({jobName: unit, config: {eligible}});
+	await fixture.run();
+	assert.deepEqual(JSON.parse(fixture.outputs.receipts), {});
+});
+
 for (const [label, docker, accepted] of [
 	['no Docker config', undefined, false],
 	['an empty image definition', {images: {php84: {}}}, false],

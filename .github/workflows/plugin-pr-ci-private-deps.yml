@@ -70,7 +70,7 @@ jobs:
           with:
             disabled: ${{ vars.LOCAL_CI_RECEIPTS_DISABLED }}
             frontend: ${{ needs.changes.outputs.frontend != 'false' }}
-            private-phpstan: 'true'
+            private-phpstan: ${{ needs.changes.outputs.private-stubs == 'true' }}
 
     # Detect which kinds of files changed so each check runs only when its
     # inputs change. Workflow changes exercise the whole pipeline. Templates,
@@ -193,10 +193,11 @@ jobs:
 
     phpstan:
       name: PHPStan
-      needs: [changes, deps]
+      needs: [changes, deps, local-ci]
       if: ${{ !cancelled() && needs.changes.outputs.php == 'true' && (needs.deps.result == 'success' || needs.deps.result == 'skipped') }}
       uses: ./.github/workflows/plugin-phpstan-private-deps.yml
       with:
+        local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
         private-dependencies-cache-key: ${{ needs.changes.outputs.private-stubs == 'true' && needs.deps.outputs.cache-key || '' }}
 
     js-lint:
@@ -230,10 +231,11 @@ jobs:
 
     qit-package:
       name: QIT package
-      needs: [changes, config]
-      if: ${{ needs.changes.outputs.qit == 'true' && fromJSON(needs.config.outputs.json).capabilities.qit }}
+      needs: [changes, config, local-ci]
+      if: ${{ !cancelled() && needs.changes.result == 'success' && needs.config.result == 'success' && needs.changes.outputs.qit == 'true' && fromJSON(needs.config.outputs.json).capabilities.qit }}
       uses: ./.github/workflows/plugin-check-qit-package.yml
       with:
+        local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
         slug: ${{ fromJSON(needs.config.outputs.json).slug }}
 
     plugin-check:
@@ -253,10 +255,11 @@ jobs:
 
     php-tests:
       name: PHP
-      needs: [changes, config]
-      if: ${{ github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && fromJSON(needs.config.outputs.json).capabilities.phpunit }}
+      needs: [changes, config, local-ci]
+      if: ${{ !cancelled() && needs.changes.result == 'success' && needs.config.result == 'success' && github.event.pull_request.draft == false && needs.changes.outputs.php == 'true' && fromJSON(needs.config.outputs.json).capabilities.phpunit }}
       uses: ./.github/workflows/plugin-phpunit.yml
       with:
+        local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}
         wc-version: ${{ needs.config.outputs.WC_VERSION }}
         wp-version: ${{ needs.config.outputs.WP_VERSION }}
         php-version: ${{ needs.config.outputs.PHP_VERSION }}

@@ -22,6 +22,7 @@ function setup(options = {}) {
 	const config = {
 		version: 1, host: 'github.com', repository: fullName, baseBranch: 'trunk',
 		enabled: true, app: {appId}, receiptPrefix: prefix,
+		docker: {images: {php84: {image: 'example/php:8.4'}}},
 		eligible: [
 			{type: 'php-lint', match: {phpVersion: '8.4'}, image: 'php84'},
 			{type: 'js'},
@@ -155,13 +156,13 @@ for (const [label, opts] of [
 	['the rule matches a different prefix', {config: {eligible: [{type: 'php-lint', namePrefix: 'CI / PHP / Isolated tests'}]}}],
 	['the rule excludes this job name', {config: {eligible: [{type: 'php-lint', exclude: ['Coding standards']}]}}],
 	['config only permits PHP 8.4', {jobName: 'CI / PHP / Coding standards (PHP 7.4)'}],
-	['missing image match', {checks: (run, metadata) => [{...run, external_id: metadata.replace('docker', 'native')}]}],
+	['native receipt for a Docker rule', {checks: (run, metadata) => [{...run, external_id: metadata.replace('docker', 'native')}]}],
 	['incomplete check page', {totalCount: 150}],
 	['newest receipt is still running', {checks: (run) => [run, {...run, id: 43, status: 'in_progress'}]}],
 	['JS tests declare coverage', {jobName: js, jsCoverage: true}],
 	['JS tests have no coverage declaration', {jobName: js}],
 	['JS tests have a non-boolean coverage declaration', {jobName: js, jsCoverage: 'false'}],
-	['private-deps CI owns PHPStan even without private stubs', {jobName: phpstan, privatePhpstan: true}],
+	['PHPStan needs private stubs', {jobName: phpstan, privatePhpstan: true}],
 	['PHPStan uses a private repository', {jobName: phpstan, stubManifest: {repositories: [{type: 'vcs'}]}}],
 ]) {
 	test(`falls back to GitHub Actions for ${label}`, async () => {
@@ -277,8 +278,8 @@ test('receipt names match the plugin workflows', () => {
 			wired.add(fixed ?? matrix.replace('{0}', '8.4'));
 		}
 	}
-	assert.deepEqual(wired, new Set([codingStandards, isolated, js, phpstan, spelling]));
-	assert.deepEqual(new Set(fixedJobNames), new Set([js, phpstan, spelling]));
+	assert.deepEqual(wired, new Set([codingStandards, isolated, js, phpstan, spelling, qit]));
+	assert.deepEqual(new Set(fixedJobNames), new Set([js, phpstan, spelling, qit]));
 });
 
 test('PR CI looks up receipts only on opted-in same-repo PRs without workflow changes', () => {
@@ -319,3 +320,111 @@ test('PR CI scopes job permissions except for the checkout-free receipt lookup',
 		}
 	}
 });
+
+const qit = 'CI / QIT package / check';
+const unit = 'CI / PHP / PHP 8.4 / WP latest / WC latest / WC_ORDER_DATASTORE=cpt';
+const unitRule = {type: 'phpunit', match: {phpVersion: '8.4'}, image: 'php84'};
+for (const [label, jobName, rule, accepted] of [
+	['QIT package validation', qit, {type: 'qit-package'}, true],
+	['a fully labelled PHPUnit leg', unit, unitRule, true],
+	['a different PHPUnit runtime', unit.replace('8.4', '7.4'), unitRule, false],
+	['a PHPUnit rule without a dedicated image', unit, {type: 'phpunit'}, false],
+	['a PHPUnit rule naming an unknown image', unit, {...unitRule, image: 'missing'}, false],
+	['broker integration', unit.replace('PHP /', 'PHP integration /'), unitRule, false],
+	['the PHPUnit planner', 'CI / PHP / Plan PHPUnit legs', unitRule, false],
+]) {
+	test(label, async () => {
+		const fixture = setup({jobName, config: {eligible: [rule]}});
+		await fixture.run();
+		assert.deepEqual(JSON.parse(fixture.outputs.receipts), accepted ? {[jobName]: {id: 42, substituted: true}} : {});
+	});
+}
+
+test('PHPUnit falls back to Actions when the first matching rule has no named image', async () => {
+	const eligible = [
+		{type: 'phpunit', id: 'default', sampleRate: 100},
+		{...unitRule, id: 'named', sampleRate: 0},
+	];
+	const fixture = setup({jobName: unit, config: {eligible}});
+	await fixture.run();
+	assert.deepEqual(JSON.parse(fixture.outputs.receipts), {});
+});
+
+for (const [label, docker, accepted] of [
+	['no Docker config', undefined, false],
+	['an empty image definition', {images: {php84: {}}}, false],
+	['a non-string image reference', {images: {php84: {image: true}}}, false],
+	['a blank build context', {images: {php84: {build: {context: ' '}}}}, false],
+	['a repository Docker build', {images: {php84: {build: {context: 'docker/php84'}}}}, true],
+]) {
+	test(`PHPUnit receipt with ${label}`, async () => {
+		const fixture = setup({jobName: unit, config: {eligible: [unitRule], docker}});
+		await fixture.run();
+		assert.deepEqual(JSON.parse(fixture.outputs.receipts), accepted ? {[unit]: {id: 42, substituted: true}} : {});
+	});
+}
+
+test('the private caller checks actual stub requirements and keeps public PHPStan eligible', () => {
+	const source = workflowSource('plugin-pr-ci-private-deps.yml');
+	assert.match(source, /private-phpstan: \$\{\{ needs.changes.outputs.private-stubs/);
+	assert.match(source.split('\n    phpstan:')[1].split('\n    js-lint:')[0], /local-ci-decisions:/);
+});
+
+test('both PR workflows pass decisions to PHP and QIT even when lookup is skipped', () => {
+	for (const filename of prWorkflows) {
+		for (const job of ['php-tests', 'qit-package']) {
+			const block = workflowSource(filename).split('\n    ' + job + ':')[1].split(/\n    [\w-]+:/)[0];
+			assert.match(block, /needs: \[changes, config, local-ci\]/);
+			assert.ok(block.includes("!cancelled() && needs.changes.result == 'success' && needs.config.result == 'success'"));
+			assert.ok(block.includes("local-ci-decisions: ${{ needs.local-ci.outputs.receipts || '{}' }}"));
+		}
+	}
+});
+
+test('only the exact ordinary PHPUnit leg can substitute and samples still run', () => {
+	const source = workflowSource('plugin-phpunit.yml');
+	const filter = source.match(/if \[\[ \$LOCAL_CI != [^\n]+\n([\s\S]*?)\n          fi/)[1];
+	const leg = {label: unit.slice('CI / PHP / '.length), provision: 'install', coverage: false, pluginVersions: {}};
+	const others = [
+		{...leg, label: leg.label.replace('cpt', 'hpos')},
+		{...leg, coverage: true},
+		{...leg, provision: 'hook'},
+		{...leg, pluginVersions: {bookings: '1.2.3'}},
+	];
+	for (const decision of [{substituted: true, id: 1}, {substituted: false, kind: 'sample', id: 2}]) {
+		const output = require('node:child_process').execFileSync('bash', ['-ec', filter + '\necho "$matrix"'], {
+			env: {...process.env, matrix: JSON.stringify([leg, ...others]), LOCAL_CI: JSON.stringify({[unit]: decision})},
+		});
+		const [first, ...rest] = JSON.parse(output);
+		assert.deepEqual(first.localCi, decision);
+		assert.ok(rest.every(row => !row.localCi));
+	}
+});
+
+test('receipts only skip the step that runs the check when substituted', () => {
+	const decision = (name) => `fromJSON(inputs.local-ci-decisions)['${name}'].substituted != true`;
+	for (const [filename, command, guard] of [
+		['plugin-phpunit.yml', 'name: Run PHPUnit', 'matrix.localCi.substituted != true'],
+		['plugin-check-qit-package.yml', 'qit-prepare.sh" check', decision('CI / QIT package / check')],
+		['plugin-phpstan-private-deps.yml', 'run: composer phpstan', decision(phpstan)],
+	]) {
+		const step = workflowSource(filename).split(/\n      - /).find((text) => text.includes(command));
+		assert.equal(step.match(/^\s*if: (.+)$/m)[1], '${{ ' + guard + ' }}');
+	}
+	assert.equal(workflowSource('plugin-phpunit.yml').match(/LOCAL_CI: (.+)/)[1],
+		"${{ github.event_name == 'pull_request' && inputs.suite == 'unit' && !inputs.scheduled && !inputs.trusted-plugins && inputs.checkout-ref == '' && inputs.php-version == '' && inputs.wp-version == '' && inputs.wc-version == '' && inputs.local-ci-decisions || '{}' }}");
+});
+
+for (const [label, repositories, eligible] of [
+	['empty list', [], true],
+	['explicit Packagist', {public: {type: 'composer', url: 'https://repo.packagist.org/'}}, true],
+	['malformed sources', null, false],
+	['a local package', [{type: 'path', url: 'package'}], false],
+	['a private Composer registry', [{type: 'composer', url: 'https://example.org'}], false],
+]) {
+	test('PHPStan stub sources: ' + label, async () => {
+		const fixture = setup({jobName: phpstan, stubManifest: {repositories}});
+		await fixture.run();
+		assert.equal(Boolean(JSON.parse(fixture.outputs.receipts)[phpstan]?.substituted), eligible);
+	});
+}

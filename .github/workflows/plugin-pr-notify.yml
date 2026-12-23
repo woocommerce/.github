@@ -1,0 +1,59 @@
+name: Report plugin PR checks
+
+# Posts the caller's `Required checks` verdict to Slack. Call it from a job that needs `Required
+# checks`, and move `slack-channel` and `SLACK_WEBHOOK_URL` off the `ci` job.
+#
+#   notify:
+#     needs: required
+#     if: ${{ !cancelled() }}
+#     permissions: {}
+#     uses: woocommerce/.github/.github/workflows/plugin-pr-notify.yml@<commit SHA>
+#     with:
+#       result: ${{ needs.required.result }}
+#       slack-channel: '#team-ci'
+#     secrets:
+#       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+on:
+  workflow_call:
+    inputs:
+      result:
+        description: The result of the caller's Required checks job.
+        required: true
+        type: string
+      slack-channel:
+        description: Slack destination for this notification.
+        required: true
+        type: string
+    secrets:
+      SLACK_WEBHOOK_URL:
+        required: false
+
+permissions: {}
+
+jobs:
+  notify:
+    name: Notify Slack
+    if: >-
+      ${{ !cancelled() && inputs.result != 'cancelled' && inputs.slack-channel != '' &&
+          github.event_name == 'pull_request' && github.event.pull_request.draft == false &&
+          github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+    steps:
+      - name: Require a Slack webhook
+        shell: bash
+        run: |
+          if [[ -z "$SLACK_WEBHOOK_URL" ]]; then
+            echo "::error::SLACK_WEBHOOK_URL is required when slack-channel is configured."
+            exit 1
+          fi
+      - uses: $/actions/notify-slack
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          slack-channel: ${{ inputs.slack-channel }}
+          status: ${{ inputs.result }}
+          message: "Required checks in PR <{{refUrl}}|{{ref}}> finished with status: ${{ inputs.result }}. <{{workflowRunUrl}}|View run>"

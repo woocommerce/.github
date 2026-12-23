@@ -19,9 +19,6 @@ name: Pull request CI
 #     with:
 #       # Before enabling, see the local CI receipts opt-in requirements in README.md.
 #       local-ci-receipts: true
-#       slack-channel: '#team-ci'
-#     secrets:
-#       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
 
 on:
   workflow_call:

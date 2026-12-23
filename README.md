@@ -35,6 +35,8 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 
+To send the final required verdict to Slack, call `plugin-pr-notify.yml` in a job that needs the `Required checks` job. Keep `if: ${{ always() }}` on `Required checks` so that it reports a failure when CI fails. Give the notification job `if: ${{ !cancelled() }}` so it also runs after a failed verdict, and pass the required job's `.result` as `result`. Move both the channel and webhook from the PR CI job to the notification job. If both jobs have these settings, they can send two messages on every eligible run. When only version validation fails, those messages report opposite verdicts. The shared notification workflow skips drafts, forks, cancelled runs and Dependabot.
+
 ### Local CI receipts
 
 Both shared PR workflows support `gh local-ci` on same-repository pull requests. Before opting in, verify that a separate workflow runs the plugin's full CI suite without receipts on every push to the base branch or as a required merge-queue check. Run spelling, PHP and JavaScript checks, PHPStan, workflow lint, PHPUnit, integration tests, the package build, Plugin Check, and E2E as applicable to the plugin. A base-branch run tests the commit that landed. A merge-queue run tests the candidate before it lands.
@@ -55,7 +57,7 @@ Set a rule's `sampleRate` to an integer from 0 to 100. Actions reruns that perce
 
 Markdown-only JavaScript jobs can use a receipt. A job that runs frontend unit tests can use a receipt only when `package.json` sets `config.wooLocalCi.jsCoverage` to `false`. Use `false` for suites that produce no coverage report. Other frontend test jobs run in Actions and can upload the report. Set `config.wooLocalCi.jsCoverage` to `true` to require a usable `coverage/clover.xml` after successful frontend unit tests. PHPStan runs in Actions for the private-dependencies workflow and for stubs from a custom Composer repository.
 
-To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` from the plugin caller. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.
+For PR CI verdicts, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` on the job that calls `plugin-pr-notify.yml`. For other workflows that support Slack notifications, set them on the corresponding caller job. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.
 
 Set capabilities, versions, packaging options, and release product IDs in `package.json` under `config.woo`. The [configuration action](actions/read-plugin-config/action.yml) validates those settings with the WooCommerce reader and schema from one reviewed commit. The reader runs with Bash and jq before plugin dependency installation. Repository-specific setup belongs in the documented `bin/hooks/` scripts and package commands. These run in the checkout that supplies the candidate code.
 

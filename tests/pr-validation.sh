@@ -179,14 +179,22 @@ printf '<?php\nenum Missing {}\n' > 'Missing version.php'
 GITHUB_ACTIONS=false bash "$version_check" 'Updated class.php'
 expect_failure env GITHUB_ACTIONS=false bash "$version_check" 'Missing version.php'
 
+mkdir -p changelog vendor/bin
+printf '{}\n' > package.json
+export GITHUB_ENV="$fixture/github-env"
+export GITHUB_REF_NAME='1/merge'
+export GITHUB_BASE_REF=trunk
+expect_failure env GITHUB_ACTIONS=true bash "$version_check" 'Missing version.php'
+grep -qFx 'FAILED_FILES=Missing version.php ' "$GITHUB_ENV"
+
 # The docblock before the first class, interface, trait or enum must hold the tag.
 # A file with no such declaration passes.
 version_case() {
     printf '<?php\n%b\n' "$3" > "$2.php"
     if [[ $1 == passes ]]; then
-        GITHUB_ACTIONS=false bash "$version_check" "$2.php"
+        GITHUB_ACTIONS=true bash "$version_check" "$2.php"
     else
-        expect_failure env GITHUB_ACTIONS=false bash "$version_check" "$2.php"
+        expect_failure env GITHUB_ACTIONS=true bash "$version_check" "$2.php"
     fi
 }
 tagged='/**\n * @version x.x.x\n */'
@@ -203,14 +211,6 @@ version_case fails 'trait' "$untagged\ntrait Foo {}"
 version_case fails 'enum' "$untagged\nenum Foo {}"
 version_case fails 'indented, tab after class' "if ( true ) {\n\t$untagged\n\tclass\tFoo_2 {}\n}"
 version_case passes 'no declaration' "$untagged\nfunction foo() {}"
-
-mkdir -p changelog vendor/bin
-printf '{}\n' > package.json
-export GITHUB_ENV="$fixture/github-env"
-export GITHUB_REF_NAME='1/merge'
-export GITHUB_BASE_REF=trunk
-expect_failure env GITHUB_ACTIONS=true bash "$version_check" 'Missing version.php'
-grep -qFx 'FAILED_FILES=Missing version.php ' "$GITHUB_ENV"
 
 # Verify the wrapper invokes Changelogger on each selected file.
 cat > vendor/bin/changelogger <<'PHP'

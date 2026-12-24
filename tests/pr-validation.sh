@@ -187,6 +187,31 @@ export GITHUB_BASE_REF=trunk
 expect_failure env GITHUB_ACTIONS=true bash "$version_check" 'Missing version.php'
 grep -qFx 'FAILED_FILES=Missing version.php ' "$GITHUB_ENV"
 
+# The docblock before the first class, interface, trait or enum must hold the tag.
+# A file with no such declaration passes.
+version_case() {
+    printf '<?php\n%b\n' "$3" > "$2.php"
+    if [[ $1 == passes ]]; then
+        GITHUB_ACTIONS=true bash "$version_check" "$2.php"
+    else
+        expect_failure env GITHUB_ACTIONS=true bash "$version_check" "$2.php"
+    fi
+}
+tagged='/**\n * @version x.x.x\n */'
+untagged='/**\n * @version 1.0.0\n */'
+version_case passes 'tagged class' "$tagged\nclass Foo {}"
+version_case fails 'untagged class' "$untagged\nclass Foo {}"
+version_case passes 'tag in the file header' "$tagged\n\n$untagged\nclass Foo {}"
+version_case fails 'tag only on a later class' "$untagged\nclass One {}\n$tagged\nclass Two {}"
+version_case fails 'tag only after the class' "$untagged\nclass Foo {\n\t$tagged\n\tpublic function a() {}\n}"
+version_case fails 'abstract' "$untagged\nabstract class Foo {}"
+version_case fails 'final' "$untagged\nfinal class Foo {}"
+version_case fails 'interface' "$untagged\ninterface Foo {}"
+version_case fails 'trait' "$untagged\ntrait Foo {}"
+version_case fails 'enum' "$untagged\nenum Foo {}"
+version_case fails 'indented, tab after class' "if ( true ) {\n\t$untagged\n\tclass\tFoo_2 {}\n}"
+version_case passes 'no declaration' "$untagged\nfunction foo() {}"
+
 # Verify the wrapper invokes Changelogger on each selected file.
 cat > vendor/bin/changelogger <<'PHP'
 <?php

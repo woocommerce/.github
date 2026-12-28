@@ -196,6 +196,27 @@ test('keeps caches that a pull request run can still restore', t => {
 	]);
 });
 
+test('removes caches from deleted runs only after the retention period', t => {
+	const missing = {stderr: 'gh: Not Found (HTTP 404)'};
+	const run = runCleanup(t, {
+		prefix: 'private-dependencies',
+		keepHours: '6',
+		responses: {
+			[`delete:${cacheApi}?key=private-dependencies-70-2`]: {},
+			list: {stdout: cacheList(
+				[51, 'private-dependencies-60-1', 7],
+				[52, 'private-dependencies-61-1', 5],
+			)},
+			'repos/woocommerce/example/actions/runs/60': missing,
+			'repos/woocommerce/example/actions/runs/61': missing,
+			[`delete:${cacheApi}/51`]: {},
+		},
+	});
+	assert.equal(run.status, 0, run.stdout + run.stderr);
+	assert.deepEqual(deleted(run), [`${cacheApi}?key=private-dependencies-70-2`, `${cacheApi}/51`]);
+	assert.doesNotMatch(run.stdout, /::warning::/);
+});
+
 test("fails only when one of this run's caches is left", t => {
 	const cleanupWithFailure = key => runCleanup(t, {responses: {
 		[`delete:${currentCache(2)}`]: {},
@@ -221,6 +242,12 @@ test('every workflow that calls the broker deletes its cache with the shared act
 		const cleanupJob = yaml.match(/^ +deps-cleanup:\n[\s\S]*?uses: \$\/actions\/clean-private-dependencies\n[\s\S]*?(?=\n\n)/m)?.[0];
 		assert.ok(cleanupJob, `${file} must delete the cache`);
 		assert.match(cleanupJob, /if: [\s\S]*always\(\)/, file);
+		if (file !== 'plugin-pr-ci-private-deps.yml') {
+			assert.match(cleanupJob, /always\(\) && needs\.deps\.result != 'skipped' \}\}/, file);
+		}
+		if (file === 'plugin-trunk-ci-private-deps.yml') {
+			assert.match(cleanupJob, /^\s+keep-hours: 0$/m, file);
+		}
 		// The broker and the cleanup must use the same prefix.
 		const prefix = text => text.match(/cache-key-prefix: (\S+)/)?.[1];
 		assert.equal(prefix(cleanupJob), prefix(yaml.replace(cleanupJob, '')), file);

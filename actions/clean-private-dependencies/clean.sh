@@ -36,11 +36,13 @@ if caches=$(gh api --paginate --method GET "$cache_api" \
 		if [[ $run_id != "$GITHUB_RUN_ID" ]]; then
 			level=warning
 			((created <= keep_after)) || continue
-			if ! status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .status); then
+			if status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .status 2>&1); then
+				[[ $status == completed ]] || continue
+			elif [[ $status != *'(HTTP 404)' ]]; then
+				printf '%s\n' "$status" >&2
 				echo "::warning::Couldn't check the run that saved cache $id."
 				continue
 			fi
-			[[ $status == completed ]] || continue
 		fi
 		delete_cache "$level" "$cache_api/$id" "$old_key"
 	done <<< "$caches"

@@ -98,7 +98,7 @@ Use `plugin-trunk-ci-private-deps.yml` for plugins with private CI dependencies.
 
 Other refs can restore the default branch's cache until cleanup. Keep fork PR workflows disabled in private repositories. In public repositories, the broker requires approval for all external contributors' fork PR workflows. Follow the [public consumer requirements](https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md#public-consumers) before granting access.
 
-The `deps-cleanup` job deletes the current run's cache after its consumers finish. It also deletes caches that completed trunk run attempts left behind. Use **Re-run all jobs** when retrying a broker run.
+The `deps-cleanup` job deletes the current run's cache after its consumers finish. It also deletes caches left behind by other trunk runs once those runs have finished or been deleted. Use **Re-run all jobs** when retrying a broker run.
 
 Wire the caller without path filters or branch-wide concurrency so each push gets its own run. Verify the first run on the default branch. Forward the Slack channel and webhook if the team wants failure notifications.
 

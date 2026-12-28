@@ -1,0 +1,26 @@
+name: Clean private dependencies
+description: >-
+  Delete the private dependencies cache that the broker saved for this run, and the ones that finished runs left behind.
+  The job needs the `actions: write` permission.
+
+inputs:
+  cache-key:
+    description: The deps job's cache-key output. When it is empty, the key comes from the run ID and attempt.
+    required: false
+  cache-key-prefix:
+    description: The cache-key-prefix passed to the broker.
+    default: private-dependencies
+  keep-hours:
+    description: How long to keep another run's cache. A failed pull request run needs its cache for "Re-run failed jobs".
+    default: '6'
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CACHE_KEY: ${{ inputs.cache-key }}
+        CACHE_KEY_PREFIX: ${{ inputs.cache-key-prefix }}
+        KEEP_HOURS: ${{ inputs.keep-hours }}
+      run: bash "$GITHUB_ACTION_PATH/clean.sh"

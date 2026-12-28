@@ -230,6 +230,41 @@ jobs:
           sed -i 's|uses: \$/actions/|uses: ./actions/|g' .github/workflows/*.yml
       - uses: $/actions/actionlint
 
+  # The tests in tests/trunk-ci.cjs use a fake gh. This job deletes real caches. Fork pull requests can't.
+  validate-cache-cleanup:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: README.md
+          key: cleanup-test-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save a cache like one from an earlier attempt
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: README.md
+          key: cleanup-test-${{ github.run_id }}-0
+      - name: Verify that both caches exist
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=cleanup-test-$GITHUB_RUN_ID-" --jq .total_count)" -ge 2
+      - uses: $/actions/clean-private-dependencies
+        with:
+          cache-key-prefix: cleanup-test
+      - name: Verify that both caches are gone
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=cleanup-test-$GITHUB_RUN_ID-" --jq .total_count)" = 0
+      - name: Accept a cache that is already gone
+        uses: $/actions/clean-private-dependencies
+        with:
+          cache-key-prefix: cleanup-test
+
   validate-config:
     runs-on: ubuntu-latest
     timeout-minutes: 5

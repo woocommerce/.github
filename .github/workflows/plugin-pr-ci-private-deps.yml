@@ -313,28 +313,9 @@ jobs:
       permissions:
         actions: write
       steps:
-        - shell: bash
-          env:
-            GH_TOKEN: ${{ github.token }}
-            KEY: ${{ needs.deps.outputs.cache-key }}
-          run: |
-            deleted=0
-            # "Re-run failed jobs" keeps the key of an earlier attempt, which may have deleted its cache already.
-            if ! response=$(gh api --silent --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY" 2>&1); then
-              if [[ "$response" == *'(HTTP 404)'* ]]; then
-                echo "Cache $KEY is already gone."
-              else
-                printf '%s\n' "$response" >&2
-                deleted=1
-              fi
-            fi
-            # Older than 6 hours: past the window for Re-run failed jobs.
-            gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
-              --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
-              while read -r old; do
-                gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
-              done || echo "::warning::Couldn't list old caches to delete."
-            exit "$deleted"
+        - uses: $/actions/clean-private-dependencies
+          with:
+            cache-key: ${{ needs.deps.outputs.cache-key }}
 
     build_project:
       name: Package

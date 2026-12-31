@@ -90,12 +90,12 @@ jobs:
                 }
                 line=${VERSION%.*}
                 branch=release/$line
-                tags=$(git for-each-ref --format='%(refname:strip=2)' "refs/tags/$line.*")
-                last=$(grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' <<< "$tags" | sort -V | tail -n 1)
+                tags=$(git for-each-ref --sort=version:refname --format='%(refname:strip=2)' "refs/tags/$line.*")
+                last=$(awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ {last = $0} END {print last}' <<< "$tags")
                 if [[ -z "$last" && "$VERSION" != *.0 ]]; then
                   fail "There's no $line release to build $VERSION on. A patch is never built on trunk."
                 fi
-                if [[ -n "$last" && $(printf '%s\n' "$last" "$VERSION" | sort -V | tail -n 1) == "$last" ]]; then
+                if [[ -n "$last" ]] && (( 10#${VERSION##*.} <= 10#${last##*.} )); then
                   fail "$last is already tagged. The next release of $line has to be higher."
                 fi
 
@@ -234,9 +234,18 @@ jobs:
                 RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
               run: |
                 # Replace the version's entries if it was prepared before.
-                awk -v heading="= $VERSION - " 'index($0, heading) == 1 {skip = 1} !skip; /^$/ {skip = 0}' readme.txt > readme.txt.tmp
+                awk -v heading="= $VERSION - " '/^=/ {skip = 0} index($0, heading) == 1 {skip = 1} !skip; /^$/ {skip = 0}' readme.txt > readme.txt.tmp
                 mv readme.txt.tmp readme.txt
                 bash "$RELEASE_TOOLS/sync_readme_changelog.sh" "$VERSION"
+
+            # Build and tag checks this too, but by then the change files are gone and the PR is merged.
+            - name: Check the prepared versions
+              if: steps.base.outputs.restore != 'true'
+              env:
+                RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+                CONFIG_READER: ${{ steps.config.outputs.reader }}
+                RELEASE_VERSION: ${{ env.VERSION }}
+              run: bash "$RELEASE_TOOLS/check_versions.sh"
 
             - name: Commit the release changes
               run: |

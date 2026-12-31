@@ -192,6 +192,7 @@ for (const [label, options, message] of [
 	['a tag on another commit', {tag: later}, /isn't the merge of a 1\.2\.3 preparation PR/],
 	['a branch name that is for another base', {pulls: [{...preparation, head: {...preparation.head, ref: 'prepare/1.2.3-ffffffffffff'}}]}, /isn't what was approved/],
 	['a branch name that is not a preparation\'s', {pulls: [{...preparation, head: {...preparation.head, ref: 'prepare/1.2.3-fix-eeeeeeeeeeee'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
+	['a branch that is only named after its base', {pulls: [{...preparation, head: {...preparation.head, ref: 'eeeeeeeeeeee'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
 	['a merge that landed other content', {landed: {tree: {sha: 'other'}}}, /isn't what was approved/],
 	['a merge onto a line that had moved', {landed: {parents: [{sha: later}, {sha: approvedHead}]}}, /isn't what was approved/],
 	['an approved commit that is a merge', {approved: {parents: [{sha: preparedOn}, {sha: later}]}}, /isn't what was approved/],
@@ -199,6 +200,8 @@ for (const [label, options, message] of [
 	['an approval after the merge', {reviews: [review(1, 'APPROVED', approvedHead, '2026-12-30T13:00:00Z')]}, /needs an approval at .+ before it was merged/],
 	['an approval of an older commit', {reviews: [review(1, 'APPROVED')]}, /needs an approval at/],
 	['an approval that was withdrawn before the merge', {reviews: [['APPROVED', '10'], ['CHANGES_REQUESTED', '11'], ['APPROVED', '13']].map(([state, hour]) => review(1, state, approvedHead, `2026-12-30T${hour}:00:00Z`))}, /needs an approval at/],
+	['an approval that was withdrawn in the second of the merge', {reviews: [['APPROVED', '10'], ['CHANGES_REQUESTED', '12'], ['APPROVED', '13']].map(([state, hour]) => review(1, state, approvedHead, `2026-12-30T${hour}:00:00Z`))}, /needs an approval at/],
+	['an approval in the second of the merge', {reviews: [review(1, 'APPROVED', approvedHead, '2026-12-30T12:00:00Z')]}, /needs an approval at/],
 	['an approval that was dismissed', {reviews: [review(1, 'APPROVED', approvedHead), review(1, 'DISMISSED', approvedHead)]}, /needs an approval at/],
 	['changes requested after the merge', {reviews: [review(1, 'APPROVED', approvedHead), review(2, 'CHANGES_REQUESTED', approvedHead, '2026-12-30T13:00:00Z')]}, /admin requested changes/],
 	['no line and no tag', {tip: ''}, /release\/1\.2 doesn't exist/],
@@ -495,6 +498,8 @@ test('readme.txt gets the version\'s current entries once', t => {
 	const expected = `== Changelog ==\n\n= 1.2.3 - 2026-12-30 =\n${both}\n${old}`;
 	assert.equal(sync('', both), expected);
 	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n\n', both), expected);
+	// Without a blank line, the next version's heading ends them.
+	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n', both), expected);
 });
 
 test('a release needs everything on it to be prepared', t => {

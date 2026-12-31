@@ -2,6 +2,20 @@
 
 Plugin repositories keep the event triggers, required checks, and repository settings. The reusable workflows in [`.github/workflows/`](.github/workflows/) run CI, package candidates, and publish releases. The composites in [`actions/`](actions/) handle shared steps such as reading plugin configuration and verifying ZIPs.
 
+## Organization policy for fork PRs
+
+[`guard-github-changes.yml`](.github/workflows/guard-github-changes.yml) is an [organization ruleset workflow](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-workflows-to-pass-before-merging) for the default branch of every public WooCommerce repository, including `woocommerce/.github`. The ruleset selects repositories with `visibility:public`. No repository variable or caller workflow is needed.
+
+For fork PRs, both the PR author and the user who triggered the event must have write access to the base repository to change files in the root `.github/` directory (including templates) or any of the three [CODEOWNERS locations](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners#codeowners-file-location) (`.github/CODEOWNERS`, `CODEOWNERS` and `docs/CODEOWNERS`). The workflow matches paths case-insensitively and checks additions, edits, deletions and both sides of renames using API metadata only. Same-repository PRs are exempt.
+
+The guard checks paths in the repository receiving the PR. It covers PR templates under `.github/`. Templates in the repository root or `docs/` go through normal PR review.
+
+The guard does not cover executable code outside `.github/`, even when a workflow runs it. Each repository sets its own review requirements for scripts and top-level `actions/` directories. For example, `woocommerce/.github` requires [code owner](.github/CODEOWNERS) approval on `trunk` for changes to its [shared actions](actions/). That requirement applies only to this repository.
+
+On a confirmed violation the workflow closes the PR, posts a comment explaining the policy and fails the check, even in Evaluate mode. Incomplete results fail the check without closing the PR. GitHub runs the check on open, reopen and new commits. Retargeting alone does not trigger it.
+
+The workflow skips its only job before runner assignment for same-repository PRs and `merge_group` events. On branches with a [merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), the required PR check controls admission. The `merge_group` trigger lets GitHub record a skipped check for the combined commit. Fork PRs still need a runner to check permissions.
+
 ## Caller contracts
 
 | Plugin caller | Trigger | Shared workflow |

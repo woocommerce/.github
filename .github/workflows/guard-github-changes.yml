@@ -1,0 +1,126 @@
+name: Protect .github and CODEOWNERS changes
+
+on:
+  # Ruleset runs ignore branch filters. Suppress the ordinary PR trigger in
+  # this repository so it gets exactly the same ruleset check as its peers.
+  pull_request_target:
+    branches-ignore: ['**']
+  # The queue needs a workflow result, but the PR was checked before admission.
+  merge_group:
+
+permissions: {}
+
+jobs:
+  check:
+    # Skip known same-repository PRs before runner assignment. Missing IDs
+    # must reach the check so that incomplete metadata cannot grant an exemption.
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      (!github.event.pull_request.head.repo.id ||
+       github.event.pull_request.head.repo.id != github.event.pull_request.base.repo.id)
+    permissions:
+      pull-requests: write
+    concurrency: guard-github-changes-${{ github.event.pull_request.number }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # This runs with base repository privileges. Use API data only.
+      - name: Check fork changes and contributor access
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import json
+          import os
+          import subprocess
+          from urllib.parse import quote
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as event:
+              payload = json.load(event)
+          pr = payload["pull_request"]
+          sender = payload.get("sender")
+
+          if any(not (pr[side]["repo"] or {}).get("id") for side in ("head", "base")):
+              raise SystemExit("Cannot verify the source and base repositories. Review manually.")
+          if pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"]:
+              raise SystemExit(0)
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          number = pr["number"]
+          path = f"pulls/{number}"
+
+          def api(endpoint, method="GET", **fields):
+              command = ["gh", "api", f"repos/{repo}/{endpoint}", "--method", method]
+              for key, value in fields.items():
+                  command.extend(["-f", f"{key}={value}"])
+              try:
+                  return json.loads(subprocess.check_output(command))
+              except subprocess.CalledProcessError:
+                  raise SystemExit(f"GitHub API request failed ({method} {endpoint}). Review manually.")
+
+          def can_write(user):
+              login = quote(user["login"], safe="")
+              access = api(f"collaborators/{login}/permission")
+              if access["user"]["id"] != user["id"]:
+                  raise SystemExit("Cannot verify contributor identity.")
+              # GitHub maps maintain to write and triage to read.
+              if access["permission"] in ("write", "admin"):
+                  return True
+              if access["permission"] not in ("read", "none"):
+                  raise SystemExit("Unknown contributor permission. Review manually.")
+              return False
+
+          # A different contributor can push to the fork after a writer opens the PR.
+          author = pr["user"]
+          if not sender or not sender.get("id") or not sender.get("login"):
+              raise SystemExit("Cannot verify the event sender. Review manually.")
+          if can_write(author) and (sender["id"] == author["id"] or can_write(sender)):
+              raise SystemExit(0)
+
+          def current_pr():
+              current = api(path)
+              if current["state"] != "open":
+                  raise SystemExit("PR is no longer open.")
+              if current["head"]["sha"] != pr["head"]["sha"] or current["base"]["ref"] != pr["base"]["ref"]:
+                  raise SystemExit("PR changed during the check. Run again on the latest revision.")
+              return current
+
+          def protected(file):
+              paths = [file["filename"].lower()]
+              if file["status"] == "renamed":
+                  paths.append(file["previous_filename"].lower())
+              return any(
+                  name.split("/", 1)[0] == ".github" or name in ("codeowners", "docs/codeowners")
+                  for name in paths
+              )
+
+          count = current_pr()["changed_files"]
+          if count > 3000:
+              raise SystemExit("GitHub limits the file list to 3,000 files. Review manually.")
+          names = []
+          restricted = False
+          for page in range(1, (count + 99) // 100 + 1):
+              for file in api(f"{path}/files?per_page=100&page={page}"):
+                  names.append(file["filename"])
+                  restricted = restricted or protected(file)
+
+          # Recheck the head, target branch and file count before acting on the diff.
+          if not (len(names) == len(set(names)) == count == current_pr()["changed_files"]):
+              raise SystemExit("Incomplete file list. Cannot verify this PR.")
+          if not restricted:
+              raise SystemExit(0)
+
+          api(path, "PATCH", state="closed")
+          api(f"issues/{number}/comments", "POST", body=(
+              "Thanks for taking the time to contribute! We closed this PR automatically "
+              "because it changes protected repository files.\n\n"
+              "These files can control what code runs in CI and who gets asked to review changes. "
+              "For security, only contributors with write access to this repository can change "
+              "`.github/`, `CODEOWNERS` or `docs/CODEOWNERS`.\n\n"
+              "- **If your PR includes other changes**, please open a new PR with just those changes.\n"
+              "- **If you'd like to propose a configuration change**, please comment here explaining "
+              "what problem you're trying to solve and why the change is needed. "
+              "Maintainers can then decide whether to follow up separately.\n\n"
+              f"Checked commit {pr['head']['sha']}"
+          ))
+          raise SystemExit("Fork PR changes .github/ or CODEOWNERS without write access.")

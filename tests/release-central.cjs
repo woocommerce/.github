@@ -54,13 +54,18 @@ console.log(JSON.stringify(match[1]));
 	return {...run, outputs};
 }
 
-const review = (id, state, sha = commit, day = 1) => ({user: {id}, state, commit_id: sha, submitted_at: `2026-12-0${day}T00:00:00Z`});
+const logins = {1: 'writer', 2: 'admin', 3: 'reader', 4: 'outsider', 5: 'example[bot]'};
+let reviewId = 0;
+const review = (id, state, sha = commit) => ({id: ++reviewId, user: {id, login: logins[id], type: id === 5 ? 'Bot' : 'User'}, state, commit_id: sha});
+const access = (id, permission) => ({permission, user: {id}});
 const pullRequest = {number: 7, draft: false, head: {sha: commit, ref: 'release/1.2.3', repo: {full_name: 'woocommerce/example'}}};
-const prResponses = ({reviews = [review(1, 'APPROVED')], view = {}, checks = [], pulls = [pullRequest]} = {}) => ({
+const prResponses = ({reviews = [review(1, 'APPROVED')], view = {}, checks = [], pulls = [pullRequest], permissions = {}} = {}) => ({
+	...Object.fromEntries(Object.entries({writer: access(1, 'write'), admin: access(2, 'admin'), reader: access(3, 'read'), outsider: access(4, 'none'), ...permissions})
+		.map(([login, response]) => [`collaborators/${login}/permission`, response])),
 	'pulls/7/reviews': reviews,
 	'api --method GET repos/woocommerce/example/pulls': pulls,
 	'pr checks 7': checks,
-	'pr view 7': {state: 'OPEN', isDraft: false, baseRefName: 'trunk', headRefOid: commit, mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', ...view},
+	'pr view 7': {state: 'OPEN', isDraft: false, baseRefName: 'trunk', headRefOid: commit, mergeStateStatus: 'CLEAN', reviewDecision: '', ...view},
 });
 const resolve = (t, {env = {}, ...pr} = {}) => runStep(t, release, 'Resolve release PR and commit', {
 	env: {RELEASE_BRANCH: 'release/1.2.3', ...env},
@@ -68,18 +73,38 @@ const resolve = (t, {env = {}, ...pr} = {}) => runStep(t, release, 'Resolve rele
 });
 
 test('pins the head commit of the approved release PR', t => {
-	const run = resolve(t, {reviews: [review(1, 'CHANGES_REQUESTED'), review(1, 'APPROVED', commit, 2), review(1, 'COMMENTED', commit, 3)]});
+	const run = resolve(t, {reviews: [review(1, 'CHANGES_REQUESTED'), review(1, 'APPROVED'), review(1, 'COMMENTED')]});
 	assert.equal(run.status, 0, run.stdout + run.stderr);
 	assert.deepEqual(run.outputs, {commit, 'pull-request': '7', version: '1.2.3'});
 });
 
+for (const [label, options] of [
+	['trunk\'s rules require an approval', {view: {reviewDecision: 'APPROVED'}}],
+	['an admin approves', {reviews: [review(2, 'APPROVED')]}],
+	['a writer approves and someone without write access requests changes', {reviews: [review(3, 'CHANGES_REQUESTED'), review(4, 'CHANGES_REQUESTED'), review(1, 'APPROVED')]}],
+	['a since deleted account requested changes', {reviews: [{...review(2, 'CHANGES_REQUESTED'), user: null}, review(1, 'APPROVED')]}],
+	['a writer\'s change request was dismissed', {reviews: [review(2, 'DISMISSED'), review(1, 'APPROVED')]}],
+]) {
+	test(`pins the release when ${label}`, t => {
+		const run = resolve(t, options);
+		assert.equal(run.status, 0, run.stdout + run.stderr);
+	});
+}
+
 for (const [label, options, message] of [
-	['an approval of an older commit', {reviews: [review(1, 'APPROVED', 'c'.repeat(40))]}, /No reviewer's latest review approves/],
-	['an approval followed by a change request', {reviews: [review(1, 'APPROVED'), review(1, 'CHANGES_REQUESTED', commit, 2)]}, /No reviewer's latest review approves/],
-	['a dismissed approval', {reviews: [review(1, 'DISMISSED')]}, /No reviewer's latest review approves/],
-	['a PR that still needs a review', {view: {reviewDecision: 'REVIEW_REQUIRED'}}, /be approved and meet/],
-	['a PR that trunk\'s rules block', {view: {mergeStateStatus: 'BLOCKED'}}, /be approved and meet/],
-	['reviews that can\'t be read', {reviews: 'fail'}, /No reviewer's latest review approves/],
+	['an approval of an older commit', {reviews: [review(1, 'APPROVED', 'c'.repeat(40))]}, /needs an approval at/],
+	['an approval followed by a change request', {reviews: [review(1, 'APPROVED'), review(1, 'CHANGES_REQUESTED')]}, /writer requested changes/],
+	['another writer\'s change request', {reviews: [review(1, 'APPROVED'), review(2, 'CHANGES_REQUESTED', 'c'.repeat(40))]}, /admin requested changes/],
+	['a bot\'s change request', {reviews: [review(1, 'APPROVED'), review(5, 'CHANGES_REQUESTED')]}, /example\[bot\] requested changes/],
+	['approvals without write access', {reviews: [review(3, 'APPROVED'), review(4, 'APPROVED'), review(5, 'APPROVED')]}, /needs an approval at/],
+	['an approval whose login now belongs to another account', {permissions: {writer: access(9, 'write')}}, /Could not read writer's access/],
+	['a change request whose login now belongs to another account', {reviews: [review(2, 'CHANGES_REQUESTED'), review(1, 'APPROVED')], permissions: {admin: access(9, 'read')}}, /Could not read admin's access/],
+	['a reviewer whose access can\'t be read', {permissions: {writer: 'fail'}}, /Could not read writer's access/],
+	['reviews that can\'t be read', {reviews: 'fail'}, /Could not read the reviews/],
+	['no review', {reviews: []}, /needs an approval at/],
+	['a dismissed approval', {reviews: [review(1, 'DISMISSED')]}, /needs an approval at/],
+	['a PR that still needs a review', {view: {reviewDecision: 'REVIEW_REQUIRED'}}, /meet the trunk merge requirements/],
+	['a PR that trunk\'s rules block', {view: {mergeStateStatus: 'BLOCKED'}}, /meet the trunk merge requirements/],
 	['a rerun', {env: {GITHUB_RUN_ATTEMPT: '2'}}, /refuses a build that was rerun/],
 	['another ref', {env: {GITHUB_REF: 'refs/tags/trunk'}}, /Run this workflow from trunk/],
 ]) {
@@ -109,7 +134,7 @@ test('the release job checks the PR again before it releases', t => {
 	for (const view of [{headRefOid: 'c'.repeat(40)}, {baseRefName: 'develop'}, {isDraft: true}, {state: 'CLOSED'}]) {
 		assert.equal(check({view}), 1, JSON.stringify(view));
 	}
-	assert.equal(check({reviews: [review(1, 'APPROVED'), review(1, 'DISMISSED', commit, 2)]}), 1);
+	assert.equal(check({reviews: [review(1, 'APPROVED'), review(1, 'DISMISSED')]}), 1);
 	assert.match(job('release'), /name: Check the release PR again\n[\s\S]+name: Release\n/);
 });
 

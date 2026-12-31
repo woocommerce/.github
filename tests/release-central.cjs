@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
-const {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} = require('node:fs');
+const {createHash} = require('node:crypto');
+const {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join} = require('node:path');
 const {test} = require('node:test');
@@ -11,11 +12,13 @@ const release = source('plugin-release-central.yml');
 const start = source('plugin-release-start-central.yml');
 const commit = 'a'.repeat(40);
 const sha256 = 'b'.repeat(64);
+const tools = join(__dirname, '../actions/plugin-release-tools');
 
 const job = name => release.match(new RegExp(`^    ${name}:\\n(?:(?: {5,}.*)?\\n)+`, 'm'))[0];
 const script = (workflow, step) => {
 	const block = workflow.split(/^ {12}- /m).find(text => text.startsWith(`name: ${step}\n`));
-	return block.match(/^ {14}run: \|\n((?:(?: {16}.*)?\n)+)/m)[1].replace(/^ {16}/gm, '');
+	const [, lines, line] = block.match(/^ {14}run: (?:\|\n((?:(?: {16}.*)?\n)+)|(.+))/m);
+	return lines?.replace(/^ {16}/gm, '') ?? line;
 };
 
 // Runs a step's script with a `gh` that answers from `responses`, keyed by a part of its arguments.
@@ -26,11 +29,12 @@ function runStep(t, workflow, step, {env = {}, responses = {}, cwd} = {}) {
 const args = process.argv.slice(2).join(' ');
 const match = ${JSON.stringify(Object.entries(responses))}.find(([part]) => args.includes(part));
 if (!match) { console.error('Unexpected gh command:', args); process.exit(2); }
+if (match[1] === 'fail') process.exit(1);
 console.log(JSON.stringify(match[1]));
 `, {mode: 0o755});
 	const output = join(dir, 'output');
 	writeFileSync(output, '');
-	const run = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script(workflow, step)], {
+	const run = spawnSync('bash', ['-e', '-c', script(workflow, step)], {
 		cwd: cwd ?? dir,
 		encoding: 'utf8',
 		env: {
@@ -41,6 +45,7 @@ console.log(JSON.stringify(match[1]));
 			GITHUB_REPOSITORY: 'woocommerce/example',
 			GITHUB_REPOSITORY_OWNER: 'woocommerce',
 			GITHUB_RUN_ATTEMPT: '1',
+			RELEASE_TOOLS: tools,
 			RUNNER_TEMP: dir,
 			...env,
 		},
@@ -50,16 +55,16 @@ console.log(JSON.stringify(match[1]));
 }
 
 const review = (id, state, sha = commit, day = 1) => ({user: {id}, state, commit_id: sha, submitted_at: `2026-12-0${day}T00:00:00Z`});
-const resolve = (t, {reviews = [review(1, 'APPROVED')], decision = 'APPROVED', env = {}} = {}) => runStep(t, release, 'Resolve release PR and commit', {
+const pullRequest = {number: 7, draft: false, head: {sha: commit, ref: 'release/1.2.3', repo: {full_name: 'woocommerce/example'}}};
+const prResponses = ({reviews = [review(1, 'APPROVED')], view = {}, checks = [], pulls = [pullRequest]} = {}) => ({
+	'pulls/7/reviews': reviews,
+	'api --method GET repos/woocommerce/example/pulls': pulls,
+	'pr checks 7': checks,
+	'pr view 7': {state: 'OPEN', headRefOid: commit, mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', ...view},
+});
+const resolve = (t, {env = {}, ...pr} = {}) => runStep(t, release, 'Resolve release PR and commit', {
 	env: {RELEASE_BRANCH: 'release/1.2.3', ...env},
-	responses: {
-		'pulls/7/reviews': reviews,
-		'api --method GET repos/woocommerce/example/pulls': [
-			{number: 7, draft: false, head: {sha: commit, ref: 'release/1.2.3', repo: {full_name: 'woocommerce/example'}}},
-		],
-		'pr checks 7': [],
-		'pr view 7': {headRefOid: commit, mergeStateStatus: 'CLEAN', reviewDecision: decision},
-	},
+	responses: prResponses(pr),
 });
 
 test('pins the head commit of the approved release PR', t => {
@@ -72,7 +77,9 @@ for (const [label, options, message] of [
 	['an approval of an older commit', {reviews: [review(1, 'APPROVED', 'c'.repeat(40))]}, /No reviewer's latest review approves/],
 	['an approval followed by a change request', {reviews: [review(1, 'APPROVED'), review(1, 'CHANGES_REQUESTED', commit, 2)]}, /No reviewer's latest review approves/],
 	['a dismissed approval', {reviews: [review(1, 'DISMISSED')]}, /No reviewer's latest review approves/],
-	['a PR that still needs a review', {decision: 'REVIEW_REQUIRED'}, /must match, be approved/],
+	['a PR that still needs a review', {view: {reviewDecision: 'REVIEW_REQUIRED'}}, /be approved and meet/],
+	['a PR that trunk\'s rules block', {view: {mergeStateStatus: 'BLOCKED'}}, /be approved and meet/],
+	['reviews that can\'t be read', {reviews: 'fail'}, /No reviewer's latest review approves/],
 	['a rerun', {env: {GITHUB_RUN_ATTEMPT: '2'}}, /refuses a build that was rerun/],
 	['another ref', {env: {GITHUB_REF: 'refs/tags/trunk'}}, /Run this workflow from trunk/],
 ]) {
@@ -82,6 +89,50 @@ for (const [label, options, message] of [
 		assert.match(run.stdout, message);
 	});
 }
+
+for (const [label, options] of [
+	['a failed required check', {checks: 'fail'}],
+	['a draft and a fork PR', {pulls: [{...pullRequest, draft: true}, {...pullRequest, head: {...pullRequest.head, repo: {full_name: 'fork/example'}}}]}],
+	['two release PRs', {pulls: [pullRequest, pullRequest]}],
+]) {
+	test(`does not pin a release for ${label}`, t => {
+		const run = resolve(t, options);
+		assert.notEqual(run.status, 0);
+		assert.equal(run.outputs.commit, undefined);
+	});
+}
+
+test('the release job checks the PR again before it releases', t => {
+	const check = pr => runStep(t, release, 'Check the release PR again', {env: {RELEASE_PR: '7', GH_RELEASE_COMMIT: commit}, responses: prResponses(pr)}).status;
+	assert.equal(check(), 0);
+	assert.equal(check({view: {headRefOid: 'c'.repeat(40)}}), 1);
+	assert.equal(check({reviews: [review(1, 'APPROVED'), review(1, 'DISMISSED', commit, 2)]}), 1);
+	assert.match(job('release'), /name: Check the release PR again\n[\s\S]+name: Release\n/);
+});
+
+// The step uses GNU mv.
+test('releases only the verified build of the pinned commit', {skip: process.platform !== 'linux'}, t => {
+	const verify = ({env = {}, link = false} = {}) => {
+		const dir = mkdtempSync(join(tmpdir(), 'release-central-zip-'));
+		t.after(() => rmSync(dir, {recursive: true, force: true}));
+		mkdirSync(join(dir, 'release-candidate'));
+		writeFileSync(join(dir, 'package.json'), '{"version": "1.2.3"}');
+		const zip = join(dir, 'release-candidate/example.zip');
+		writeFileSync(link ? join(dir, 'target') : zip, 'zip');
+		if (link) {
+			symlinkSync(join(dir, 'target'), zip);
+		}
+		const digest = createHash('sha256').update('zip').digest('hex');
+		return runStep(t, release, 'Verify release artifact', {cwd: dir, env: {
+			RUNNER_TEMP: dir, GH_RELEASE_COMMIT: commit, CANDIDATE_SHA: commit, CANDIDATE_SHA256: digest,
+			RELEASE_ARCHIVE: 'example.zip', RELEASE_VERSION: '1.2.3', ...env,
+		}}).status;
+	};
+	assert.equal(verify(), 0);
+	for (const options of [{env: {CANDIDATE_SHA: 'c'.repeat(40)}}, {env: {CANDIDATE_SHA256: sha256}}, {env: {RELEASE_VERSION: '1.2.4'}}, {link: true}]) {
+		assert.notEqual(verify(options), 0, JSON.stringify(options));
+	}
+});
 
 test('the release job refuses reruns and malformed build outputs', t => {
 	const valid = {CANDIDATE_ID: '5', CANDIDATE_SHA: commit, CANDIDATE_SHA256: sha256, RELEASE_ARCHIVE: 'example.zip'};
@@ -93,7 +144,7 @@ test('the release job refuses reruns and malformed build outputs', t => {
 });
 
 // Evaluates a job's `if` for the given job results. Jobs default to success.
-function runs(name, {results = {}, cancelled = false, privatePlugins = 'true', e2e = true} = {}) {
+function runs(name, {results = {}, cancelled = false, privatePlugins = 'true', e2e = true, pluginCheck = true} = {}) {
 	const block = job(name);
 	const expression = block.match(/^ {8}if: (?:>-\n\s+)?\$\{\{([\s\S]+?)\}\}/m)[1]
 		.replace(/needs\.([\w-]+)/g, 'needs["$1"]')
@@ -101,8 +152,12 @@ function runs(name, {results = {}, cancelled = false, privatePlugins = 'true', e
 	const names = block.match(/^ {8}needs: \[(.+)\]$/m)[1].split(',').map(text => text.trim());
 	const needs = Object.fromEntries(names.map(need => [need, {result: results[need] ?? 'success', outputs: {}}]));
 	needs['check-versions'] ??= {result: 'success'};
-	needs['check-versions'].outputs = {config: JSON.stringify({capabilities: {e2e}}), 'private-e2e-plugins': privatePlugins};
+	needs['check-versions'].outputs = {config: JSON.stringify({capabilities: {e2e, pluginCheck}}), 'private-e2e-plugins': privatePlugins};
 	const failed = Object.values(results).includes('failure');
+	// Without a status function, Actions also needs every job further up to have succeeded.
+	if (!/\b(?:always|cancelled|failure|success)\(\)/.test(expression) && Object.values(results).some(result => result !== 'success')) {
+		return false;
+	}
 	return new Function('needs', 'fromJSON', 'failure', 'cancelled', 'always', `return Boolean(${expression})`)(
 		needs, JSON.parse, () => failed, () => cancelled, () => true);
 }
@@ -119,6 +174,13 @@ test('E2E runs without private plugins only when the candidate needs none', () =
 	assert.equal(runs('e2e-tests', {results: {deps: 'skipped'}}), false);
 	assert.equal(runs('e2e-tests', {results: {deps: 'skipped'}, privatePlugins: 'false'}), true);
 	assert.equal(runs('e2e-tests', {results: {deps: 'failure'}}), false);
+});
+
+test('Plugin Check runs for a plugin without JavaScript lint, and a release needs it', () => {
+	assert.equal(runs('check-release-archive', {results: {'js-lint': 'skipped'}}), true);
+	assert.equal(runs('check-release-archive', {pluginCheck: false}), false);
+	assert.equal(runs('release', {results: {'check-release-archive': 'skipped'}}), false);
+	assert.equal(runs('release', {results: {'check-release-archive': 'skipped'}, pluginCheck: false}), true);
 });
 
 test('a release needs passing E2E when the plugin has it', () => {
@@ -146,6 +208,16 @@ test('names the artifacts and the release job as central expects', () => {
 	assert.equal(fill(job('build_project').match(/artifact-name: (.+)/)[1]), `release-candidate-${commit}-1`);
 	assert.equal(fill(job('release').match(/^ {8}name: (.+)/m)[1]), `Release (${commit} ${sha256})`);
 	assert.equal(fill(start.match(/^ {16}name: (.+)/m)[1]), 'release-patch-1');
+});
+
+test('Start Release rejects a bad ref or version without repeating it in the log', t => {
+	const validate = env => runStep(t, start, 'Validate inputs', {env: {VERSION: '1.2.3', WP_VERSION: '', WC_VERSION: '', ...env}});
+	assert.equal(validate({WP_VERSION: '7.1'}).status, 0);
+	for (const env of [{GITHUB_REF: 'refs/heads/other'}, {VERSION: '1.2.3\n::warning::x'}, {WP_VERSION: '7.1\n::warning::x'}, {WC_VERSION: '11.4\n::warning::x'}]) {
+		const run = validate(env);
+		assert.equal(run.status, 1, JSON.stringify(env));
+		assert.doesNotMatch(run.stdout, /::warning::/);
+	}
 });
 
 function preparePatch(t, {changelog = '= 1.2.3 - 2026-12-30 =\n* Fix - One.\n\n= 1.2.2 - 2026-11-01 =\n* Fix - Old.\n', env = {}} = {}) {

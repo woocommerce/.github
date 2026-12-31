@@ -63,15 +63,15 @@ jobs:
                   exit 1
                 fi
                 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                  echo "::error::Invalid version format '$VERSION'. Expected X.Y.Z."
+                  echo "::error::Invalid version format. Expected X.Y.Z."
                   exit 1
                 fi
                 if [[ -n "$WP_VERSION" && ! "$WP_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
-                  echo "::error::Invalid WP version format '$WP_VERSION'. Expected X.X."
+                  echo "::error::Invalid WP version format. Expected X.X."
                   exit 1
                 fi
                 if [[ -n "$WC_VERSION" && ! "$WC_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
-                  echo "::error::Invalid WC version format '$WC_VERSION'. Expected X.X."
+                  echo "::error::Invalid WC version format. Expected X.X."
                   exit 1
                 fi
 

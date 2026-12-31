@@ -331,7 +331,7 @@ jobs:
                   [.[][] | select(.tag_name == $version) | .author, (.assets[] | select(.name == $archive) | .uploader)] |
                   all(.login == "github-actions[bot]")
                 ' <<< "$releases" > /dev/null || {
-                  echo "::error::Someone created release $RELEASE_VERSION or its ZIP by hand, so central can't deploy it. If it was never deployed, delete the release, then press Build and tag again in Releases V2."
+                  echo "::error::Someone created release $RELEASE_VERSION or its ZIP by hand, so central can't deploy it. If it was never deployed, delete the release and its tag, then press Build and tag again in Releases V2."
                   exit 1
                 }
 

@@ -138,6 +138,13 @@ class BackportTest(unittest.TestCase):
         self.assertAccepted()
         self.pick(first, second)
         self.assertAccepted()
+        self.pick(second, first)
+        self.assertRejected("in the order they landed on trunk")
+
+    def test_a_trunk_message_that_names_another_commit(self):
+        self.git("switch", "--quiet", "trunk")
+        self.pick(self.commit({"src/a.php": edit(3)}, f"Fix\n\n(cherry picked from commit {'f' * 40})"))
+        self.assertAccepted()
 
     def test_a_merge_commit_on_trunk(self):
         self.git("switch", "--quiet", "--create", "feature", "trunk")
@@ -177,11 +184,17 @@ class BackportTest(unittest.TestCase):
     def test_commits_the_release_already_has(self):
         self.claim(self.git("rev-parse", "trunk"))
         self.assertRejected("isn't a commit that landed on trunk after")
-        landed = self.land({"src/a.php": edit(3)})
-        self.pick(landed)
+        first, second = self.land({"src/a.php": edit(3)}), self.land({"src/b.php": edit(3)})
+        self.pick(first, second)
+        self.git("branch", "both")
+        self.pick(files={"src/a.php": edit(3)})
         self.release()
-        self.claim(landed)
-        self.assertRejected("changes nothing on release/1.2.0")
+        self.claim(first)
+        self.assertRejected("don't match what the trunk commits change: src/a.php.")
+        # A pull request with both commits, updated after another one backported the first.
+        self.git("switch", "--quiet", "both")
+        self.git("merge", "--quiet", "--no-edit", self.base)
+        self.assertAccepted(head="both")
 
     def test_trunk_history_in_the_branch(self):
         landed = self.land({"src/a.php": edit(3)})
@@ -245,6 +258,20 @@ class BackportTest(unittest.TestCase):
         self.commit({})
         self.assertRejected("change: changelog.txt.")
 
+    def test_equal_changelog_entries(self):
+        self.pick(self.land({f"changelog/{name}": change_file("Fixed a.") for name in ("one", "two")}),
+                  files={name: replace(RELEASED, RELEASED + "* Fix - Fixed a.\n") for name in ("changelog.txt", "readme.txt")})
+        self.assertAccepted()
+        landed = self.land({"changelog/again": change_file("Released change.")})
+        self.pick(landed)
+        self.assertAccepted()
+        self.pick(landed, files={"changelog.txt": replace(RELEASED, RELEASED * 2)})
+        self.assertRejected("change: changelog.txt.")
+
+    def test_a_changelog_label_from_the_same_commit(self):
+        self.pick(self.land({"composer.json": replace('"Fix"', '"Fixed"'), "changelog/fix-a": change_file("Fixed a.")}))
+        self.assertRejected("changelog.txt: * Fixed - Fixed a.")
+
     def test_a_readme_without_the_release_section(self):
         self.git("switch", "--quiet", self.base)
         self.commit({"readme.txt": "=== Plugin ===\n"})
@@ -272,12 +299,14 @@ class BackportTest(unittest.TestCase):
         reverted = self.land({"src/a.php": edit(3), "changelog/start": None})
         self.pick(reverted)
         self.assertRejected("removes changelog/start, which is already in 1.2.0's changelog")
-        self.pick(reverted, files={name: replace(RELEASED, "") for name in ("changelog.txt", "readme.txt")})
-        self.assertRejected("removes changelog/start")
+        # The release never had this entry.
+        self.land({"changelog/later": change_file("Later.")})
+        self.pick(self.land({"src/b.php": edit(3), "changelog/later": None}))
+        self.assertAccepted()
 
     def test_version_placeholders(self):
         since = "@since x.x.x"
-        landed = self.land({"src/a.php": edit(3, since), "tests/a.php": since, "docs.md": since})
+        landed = self.land({"src/a.php": edit(3, since), "tests/a.php": since, "docs.md": since, "package.json": since})
         self.pick(landed)
         self.assertRejected("Replace x.x.x with 1.2.0 in: src/a.php.")
         self.pick(landed, files={"src/a.php": replace("x.x.x", "1.2.0")})

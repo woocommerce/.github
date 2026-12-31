@@ -22,7 +22,7 @@ fi
 
 HEADING="= ${VERSION} - "
 
-if [[ -n $( awk -v heading="$HEADING" 'index($0, heading) == 1' readme.txt ) ]]; then
+if [[ -n $( awk -v heading="$HEADING" '/^==/ {inside = /^== Changelog ==/} inside && index($0, heading) == 1' readme.txt ) ]]; then
 	echo "readme.txt already lists ${VERSION}. Nothing to sync."
 	exit 0
 fi

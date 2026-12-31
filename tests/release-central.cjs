@@ -167,6 +167,7 @@ const resolvePatch = (t, options) => runStep(t, release, 'Resolve release PR and
 for (const [label, options] of [
 	['its preparation PR landed as approved', {}],
 	['the approver approved again after the merge', {reviews: [review(1, 'APPROVED', approvedHead), review(1, 'APPROVED', approvedHead, '2026-12-30T13:00:00Z')]}],
+	['the approver approved again in the second of the merge', {reviews: [review(1, 'APPROVED', approvedHead), review(1, 'APPROVED', approvedHead, '2026-12-30T12:00:00Z')]}],
 	['an earlier build tagged it and the line moved on', {tag: commit, tip: later}],
 	['the line is gone but the tag is there', {tag: commit, tip: ''}],
 	['an earlier preparation of it was merged too', {pulls: [{...preparation, number: 6, merge_commit_sha: later, merged_at: '2026-12-29T12:00:00Z'}, preparation]}],
@@ -189,7 +190,7 @@ for (const [label, options, message] of [
 	['no preparation PR', {pulls: []}, /isn't the merge of a 1\.2\.3 preparation PR/],
 	['a preparation PR that a person opened', {pulls: [{...preparation, user: {type: 'User'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
 	['a preparation PR from a fork', {pulls: [{...preparation, head: {...preparation.head, repo: {full_name: 'fork/example'}}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
-	['a tag on another commit', {tag: later}, /isn't the merge of a 1\.2\.3 preparation PR/],
+	['a tag on another commit', {tag: later}, /isn't the merge of a 1\.2\.3 preparation PR.+already tagged, so it can't be prepared again/],
 	['a branch name that is for another base', {pulls: [{...preparation, head: {...preparation.head, ref: 'prepare/1.2.3-ffffffffffff'}}]}, /isn't what was approved/],
 	['a branch name that is not a preparation\'s', {pulls: [{...preparation, head: {...preparation.head, ref: 'prepare/1.2.3-fix-eeeeeeeeeeee'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
 	['a branch that is only named after its base', {pulls: [{...preparation, head: {...preparation.head, ref: 'eeeeeeeeeeee'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
@@ -500,6 +501,9 @@ test('readme.txt gets the version\'s current entries once', t => {
 	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n\n', both), expected);
 	// Nothing follows a plugin's first version.
 	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n', both, ''), `== Changelog ==\n\n= 1.2.3 - 2026-12-30 =\n${both}`);
+	// The Upgrade Notice can have a heading like it.
+	const notice = `${old}\n== Upgrade Notice ==\n\n= 1.2.3 - 2026-12-29 =\nBack up first.\n`;
+	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n\n', both, notice), expected.replace(old, notice));
 	// Without a blank line, the next version's heading ends them.
 	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n', both), expected);
 });

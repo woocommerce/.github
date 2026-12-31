@@ -17,8 +17,9 @@ decisions=$(jq -rs --arg sha "$sha" --arg before "$before" '
     sort_by(.id) | group_by(.user.id) |
     (.[] | last | select(.state == "CHANGES_REQUESTED") | "changes \(.user.type) \(.user.id) \(.user.login)"),
     # What someone decided in the second of the merge can have come first, so it counts unless it approves.
-    (.[] | select(last.state == "APPROVED") | map(.submitted_at //= "9999" | select(.submitted_at <= $before)) | last |
-        select(.state == "APPROVED" and .commit_id == $sha and .submitted_at < $before) | "approved \(.user.type) \(.user.id) \(.user.login)")
+    (.[] | select(last.state == "APPROVED") | map((.submitted_at // "9999") as $at |
+        select($at < $before or ($at == $before and .state != "APPROVED"))) | last |
+        select(.state == "APPROVED" and .commit_id == $sha) | "approved \(.user.type) \(.user.id) \(.user.login)")
 ' <<< "$reviews")
 
 # Anyone can review a public repository's PR, so only people with write access count. The answer must be

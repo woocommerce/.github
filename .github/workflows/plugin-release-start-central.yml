@@ -234,7 +234,7 @@ jobs:
                 RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
               run: |
                 # Replace the version's entries if it was prepared before.
-                awk -v heading="= $VERSION - " '/^=/ {skip = 0} index($0, heading) == 1 {skip = 1} !skip; /^$/ {skip = 0}' readme.txt > readme.txt.tmp
+                awk -v heading="= $VERSION - " '/^==/ {inside = /^== Changelog ==/} /^=/ {skip = 0} inside && index($0, heading) == 1 {skip = 1} !skip; /^$/ {skip = 0}' readme.txt > readme.txt.tmp
                 mv readme.txt.tmp readme.txt
                 bash "$RELEASE_TOOLS/sync_readme_changelog.sh" "$VERSION"
 

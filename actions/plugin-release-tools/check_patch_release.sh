@@ -29,7 +29,9 @@ contents() {
 }
 
 commit=$(commit_at "tags/$version") || fail "Could not read tag $version."
-if [[ -z "$commit" ]]; then
+if [[ -n "$commit" ]]; then
+    again="$version is already tagged, so it can't be prepared again. See the troubleshooting table in release-central's README."
+else
     commit=$(commit_at "heads/$line") || fail "Could not read $line."
 fi
 [[ "$commit" =~ ^[a-f0-9]{40}$ ]] || fail "$line doesn't exist."

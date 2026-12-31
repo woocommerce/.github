@@ -180,7 +180,7 @@ The `(cherry picked from commit …)` lines only tell the check which commits to
 
 A trunk commit that conflicts with the release branch fails, even if the PR resolves the conflict. So does a PR that needs a different change on the release branch. Backport what the fix builds on too, or leave it for the next minor release. A fix next to an `x.x.x` that a preparation already replaced also conflicts, because trunk still has `x.x.x` there. Before you land such a fix, put that version on trunk, for example by merging the **Update trunk** PR. No label or comment makes the check pass.
 
-A commit that takes back a change often just removes its change file. If the release branch's changelog already lists that change, the backport also needs a new change file that says it was taken back. Land that on trunk in a PR of its own and pick it too.
+A commit that takes back a change often just removes its change file. If the release branch's changelog already lists that change, the backport also needs a new change file that says it was taken back. Land that on trunk in a PR of its own and pick it too. In the same commit, git can take it for a renamed copy of the removed file, and then the backport conflicts.
 
 ### Requiring the check
 
@@ -202,6 +202,7 @@ The check has these limits:
 
 - The name `prepare/X.Y.Z-<base>` proves nothing about who opened the PR. Anyone with write access can open a preparation, and it passes if its content is right. **Build and tag** and central refuse to release it, and preparing the version again gets past it.
 - It works out what a preparation has to change, but doesn't see the run that made it. The "tested up to" versions and the changelog date can be anything.
+- Anyone with write access can create a version tag, because **Build and tag** does that with the workflow's own token. A tag made by hand blocks the line's next preparations until an admin deletes it, or releases an approved preparation without the backports merged after it. It can't release anything that wasn't approved.
 - GitHub doesn't start it for PRs opened with a workflow's `GITHUB_TOKEN`, for PRs that were open before the ruleset, or when a PR's base branch changes. Push a commit, or close and reopen the PR.
 - A PR moved from one release branch to another keeps the result from the first one, so it can merge unchecked. Close and reopen it before merging.
 - GitHub doesn't run it again when the release branch moves. Update a backport from the release branch if another one merged after the check passed. A preparation has to be made again, and **Build and tag** refuses one that landed on a branch that had moved.

@@ -135,14 +135,15 @@ jobs:
               """Splits a changelog's lines into the version's entries, if it comes first, and all the other lines."""
               # A readme.txt can have headings like these for its questions.
               top = next((n for n, line in enumerate(content) if line.startswith(b"== Changelog ==")), 0)
+              start = next((n for n, line in enumerate(content) if n >= top and line.startswith(b"= ")), len(content))
+              entries = None
+              if re.match(rb"= %s - \d{4}-\d\d-\d\d =$" % re.escape(version.encode()), b"".join(content[start:start + 1])):
+                  end = next((n for n, line in enumerate(content) if n > start and line[:1] in (b"", b"=")), len(content))
+                  entries, content = content[start + 1:end], content[:start] + content[end + (content[end:end + 1] == [b""]):]
               # sync_readme_changelog.sh adds a blank line below that heading if there was none.
               while top and content[top + 1:top + 2] == [b""]:
                   content = content[:top + 1] + content[top + 2:]
-              start = next((n for n, line in enumerate(content) if n >= top and line.startswith(b"= ")), len(content))
-              if not re.match(rb"= %s - \d{4}-\d\d-\d\d =$" % re.escape(version.encode()), b"".join(content[start:start + 1])):
-                  return None, content
-              end = content.index(b"", start) if b"" in content[start:] else len(content)
-              return content[start + 1:end], content[:start] + content[end + 1:]
+              return entries, content
 
           def check_preparation(version, suffix):
               """Fails unless the pull request does to the release branch what plugin-release-start-central.yml does."""
@@ -185,15 +186,15 @@ jobs:
                   fail(f"changelog.txt changes outside {version}.")
               woo = settings(base, "package.json", "config", "woo")
               listed, wanted = split(lines(head, "readme.txt"), version)[0], after
-              if not (woo.get("release") or {}).get("readmeChangelog") or not any(line.startswith(b"== Changelog ==") for line in lines(base, "readme.txt")):
+              if not (woo.get("release") or {}).get("readmeChangelog"):
                   wanted = split(lines(base, "readme.txt"), version)[0]
               if listed != wanted:
                   fail(f"readme.txt doesn't list the same changes as changelog.txt for {version}.")
 
               # The version strings that update_version.sh and config.woo.versionPatterns name, and nothing else.
-              main = woo.get("mainFile") or f"{woo.get('slug') or settings(base, 'package.json').get('name')}.php"
+              main = os.path.normpath(woo.get("mainFile") or f"{woo.get('slug') or settings(base, 'package.json').get('name')}.php")
               strings = [("package.json", '"version": "%s"'), ("readme.txt", "Stable tag: %s"),
-                         *((pattern.get("file") or main, pattern["pattern"]) for pattern in woo.get("versionPatterns") or [])]
+                         *((os.path.normpath(pattern.get("file") or main), pattern["pattern"]) for pattern in woo.get("versionPatterns") or [])]
               def bumped(path, content):
                   if path == main:
                       content = re.sub(rb"(?m)^( *\* Version: )%s" % re.escape(old.encode()), rb"\g<1>" + version.encode(), content)
@@ -212,13 +213,20 @@ jobs:
                   return re.sub(rb"(WC tested up to: )[0-9.]+", rb"\1", content) if path in ("readme.txt", main) else content
 
               different = {path for status, _, _, path in changes(base, head) if status == "T"}
+              # update_version.sh leaves a string alone that isn't at the old version.
               if settings(head, "package.json").get("version") != version:
                   different.add("package.json")
-              for path in {path for _, _, _, path in changes(base, head)} | {main, *(file for file, _ in strings)}:
+              if not any(re.match(rb" *\* Version: %s(?![0-9.])" % re.escape(version.encode()), line) for line in lines(head, main)):
+                  different.add(main)
+              for file, pattern in strings:
+                  now = pattern.lstrip("^").replace("%s", version, 1).encode()
+                  if not any(line.startswith(now) or pattern[0] != "^" and now in line for line in lines(head, file)):
+                      different.add(file)
+              for _, _, _, path in changes(base, head):
                   if path in compiled or path == "changelog.txt":
                       continue
                   was, now = blobs(base, path), blobs(head, path)
-                  if not now or [untested(path, bumped(path, content)) for content in was] != [untested(path, content) for content in now]:
+                  if [untested(path, bumped(path, content)) for content in was] != [untested(path, content) for content in now]:
                       different.add(path)
               if different:
                   fail(f"These files don't have exactly what preparing {version} changes: {names(different)}.")

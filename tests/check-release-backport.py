@@ -350,6 +350,10 @@ class BackportTest(unittest.TestCase):
             # update_version.sh finds no version to replace here.
             ("what preparing 1.2.1 changes: package.json", {"package.json": replace('"version": ', '"version":')}, {"package.json": lambda text: text}),
             ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": None}, {"src/version.php": ""}),
+            ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": "VERSION = '1.1.9'\n"}, {}),
+            ("what preparing 1.2.1 changes: plugin.php", {"plugin.php": "* Version:  1.2.0\n"}, {"plugin.php": lambda text: text}),
+            ("what preparing 1.2.1 changes: readme.txt", {"readme.txt": replace("Stable tag: ", "Stable tag:  ")}, {"readme.txt": lambda text: prepared("1.2.0", "1.2.1", ENTRY, {})["changelog.txt"](text)}),
+            ("doesn't list the same changes", {"readme.txt": "Stable tag: 1.2.0\n"}, {}),
             ("at 1.2.1, but its changelog.txt doesn't start with", {"package.json": replace("1.2.0", "1.2.1")}, {}),
         ):
             with self.subTest(reason):
@@ -357,7 +361,7 @@ class BackportTest(unittest.TestCase):
                 self.git("reset", "--quiet", "--hard", start)
                 self.commit(files)
                 self.prepare(files=done)
-                if "src/version.php" in done:
+                if done.get("src/version.php") == "":
                     self.git("rm", "--quiet", "--force", "src/version.php")
                     self.git("commit", "--quiet", "--amend", "--no-edit")
                 self.assertRejected(reason)
@@ -371,13 +375,41 @@ class BackportTest(unittest.TestCase):
 
     def test_a_readme_without_a_blank_line_above_its_versions(self):
         self.git("switch", "--quiet", self.base)
-        self.commit({"readme.txt": replace("== Changelog ==\n\n", "== Changelog ==\n"), "changelog/fix-a": change_file("Fixed a.")})
-        # What sync_readme_changelog.sh makes of it.
-        synced = lambda text: text.replace("tag: 1.2.0", "tag: 1.2.1").replace("== Changelog ==\n", f"== Changelog ==\n\n= 1.2.1 - 2026-02-02 =\n{ENTRY}\n")
-        self.prepare(files={"readme.txt": synced})
+        self.commit({"changelog/fix-a": change_file("Fixed a.")})
+        # What sync_readme_changelog.sh makes of a readme.txt with 0, 2 and 1 blank lines there.
+        for blank, below in (("", "\n"), ("\n\n", "\n\n"), ("\n", "\n")):
+            self.git("switch", "--quiet", self.base)
+            self.commit({"readme.txt": lambda text: text[:text.index("== Changelog ==")] + f"== Changelog ==\n{blank}= 1.2.0 - 2026-02-02 =\n{RELEASED}", "src/count": str(len(blank))})
+            synced = lambda text: text.replace("tag: 1.2.0", "tag: 1.2.1").replace(f"== Changelog ==\n{blank}", f"== Changelog ==\n\n= 1.2.1 - 2026-02-02 =\n{ENTRY}{below}")
+            self.prepare(files={"readme.txt": synced})
+            self.assertAccepted()
+            self.prepare(files={"readme.txt": lambda text: synced(text).replace(RELEASED, "")})
+            self.assertRejected("what preparing 1.2.1 changes: readme.txt")
+
+    def test_preparing_the_first_version_in_a_readme_again(self):
+        self.git("tag", "--delete", "1.2.0")
+        self.git("switch", "--quiet", self.base)
+        self.commit({"readme.txt": lambda text: text[:text.index("= 1.1.0 -")].rstrip("\n") + "\n", "changelog/fix-a": change_file("Fixed a.")})
+        same = {name: lambda text: text for name in ("package.json", "plugin.php", "src/version.php")}
+        self.prepare("1.2.0", {**same, **{name: replace(RELEASED, ENTRY + RELEASED) for name in ("changelog.txt", "readme.txt")}})
         self.assertAccepted()
-        self.prepare(files={"readme.txt": lambda text: synced(text).replace(RELEASED, "")})
-        self.assertRejected("what preparing 1.2.1 changes: readme.txt")
+
+    def test_a_readme_without_a_blank_line_between_its_versions(self):
+        self.git("tag", "--delete", "1.2.0")
+        self.git("switch", "--quiet", self.base)
+        self.commit({"readme.txt": replace(f"{RELEASED}\n", RELEASED), "changelog/fix-a": change_file("Fixed a.")})
+        same = {name: lambda text: text for name in ("package.json", "plugin.php", "src/version.php")}
+        for older, accepted in (("= 1.1.0 - 2026-01-01 =\n* Fix - Earlier.\n", True), ("", False)):
+            synced = lambda text: text[:text.index("= 1.2.0 -")] + f"= 1.2.0 - 2026-02-02 =\n{ENTRY}{RELEASED}\n{older}"
+            self.prepare("1.2.0", {**same, "changelog.txt": replace(RELEASED, ENTRY + RELEASED), "readme.txt": synced})
+            self.assertAccepted() if accepted else self.assertRejected("what preparing 1.2.0 changes: readme.txt")
+
+    def test_paths_that_start_with_a_dot(self):
+        self.git("switch", "--quiet", self.base)
+        self.commit({"package.json": lambda text: text.replace("src/version.php", "./src/version.php").replace('"woo": {', '"woo": {"mainFile": "./plugin.php", '),
+                     "changelog/fix-a": change_file("Fixed a.")})
+        self.prepare()
+        self.assertAccepted()
 
     def test_equal_changelog_texts(self):
         self.git("switch", "--quiet", self.base)

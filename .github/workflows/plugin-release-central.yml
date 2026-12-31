@@ -6,9 +6,10 @@ name: Publish release (central deploy)
 # and the GitHub release), never that this workflow ran: change those outputs only with the
 # contract. It resolves the one ready release pull request and pins its commit, runs the plugin's
 # checks on it, builds the production ZIP once, verifies it with Plugin Check and E2E, and creates
-# the GitHub release. It stops there: the central release workflow deploys that archive, merges the
-# release pull request and closes the milestone. The caller keeps the workflow_dispatch input, runs
-# from trunk and holds the concurrency group. It forwards no secrets; don't use `secrets: inherit`.
+# the GitHub release. It stops there: the central release workflow deploys that archive, then closes
+# the release pull request without merging it and closes the milestone. The caller keeps the
+# workflow_dispatch input, runs from trunk and holds the concurrency group. It forwards no secrets;
+# don't use `secrets: inherit`.
 # Its jobs repeat plugin-release.yml's up to the GitHub release: until that workflow is removed,
 # apply changes to both. A failed run can't be rerun: central accepts only a run's first attempt.
 #
@@ -349,4 +350,4 @@ jobs:
 
             - name: Hand over to the central release workflow
               run: |
-                echo "Released \`${RELEASE_ARCHIVE}\` for ${RELEASE_VERSION} (SHA-256 \`${CANDIDATE_SHA256}\`). The central release workflow deploys it, merges the release PR and closes the milestone." >> "$GITHUB_STEP_SUMMARY"
+                echo "Released \`${RELEASE_ARCHIVE}\` for ${RELEASE_VERSION} (SHA-256 \`${CANDIDATE_SHA256}\`). The central release workflow deploys it, then closes the release PR without merging it and closes the milestone." >> "$GITHUB_STEP_SUMMARY"

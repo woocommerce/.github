@@ -89,7 +89,7 @@ class BackportTest(unittest.TestCase):
         self.temp = Path(temporary.name)
         self.repo = self.temp / "repo"
         shutil.copytree(self.template, self.repo)
-        self.base, self.head_ref, self.head_repo = "release/1.2", "backport", "woocommerce/example"
+        self.base, self.head_ref, self.head_repo, self.author = "release/1.2", "backport", "woocommerce/example", "Bot"
 
     def git(self, *args):
         return git(self.repo, *args)
@@ -136,7 +136,7 @@ class BackportTest(unittest.TestCase):
         sha = event_head or self.git("rev-parse", head)
         event.write_text(json.dumps({"pull_request": {
             "number": 7, "base": {"ref": self.base, "repo": {"full_name": "woocommerce/example"}},
-            "head": {"sha": sha, "ref": self.head_ref, "repo": self.head_repo and {"full_name": self.head_repo}},
+            "user": {"type": self.author}, "head": {"sha": sha, "ref": self.head_ref, "repo": self.head_repo and {"full_name": self.head_repo}},
         }}))
         run = subprocess.run([sys.executable, "-"], input=SCRIPT.encode(), cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              env={**RUNNER, "GITHUB_EVENT_PATH": str(event), "RUNNER_TEMP": str(self.temp)})
@@ -254,7 +254,7 @@ class BackportTest(unittest.TestCase):
 
     def test_change_files_and_placeholders_stay(self):
         landed = self.land({"src/a.php": edit(3, "@since x.x.x"), "changelog/fix-a": change_file("Fixed a.")})
-        for self.head_ref in ("backport", "release/1.2-fix", "prepare/1.2.1"):
+        for self.head_ref in ("backport", "release/1.2-fix"):
             self.pick(landed)
             self.assertAccepted()
         for path, content in (
@@ -353,7 +353,10 @@ class BackportTest(unittest.TestCase):
             ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": "VERSION = '1.1.9'\n"}, {}),
             ("what preparing 1.2.1 changes: plugin.php", {"plugin.php": "* Version:  1.2.0\n"}, {"plugin.php": lambda text: text}),
             ("what preparing 1.2.1 changes: readme.txt", {"readme.txt": replace("Stable tag: ", "Stable tag:  ")}, {"readme.txt": lambda text: prepared("1.2.0", "1.2.1", ENTRY, {})["changelog.txt"](text)}),
-            ("doesn't list the same changes", {"readme.txt": "Stable tag: 1.2.0\n"}, {}),
+            ("readme.txt has no == Changelog == section", {"readme.txt": "Stable tag: 1.2.0\n"}, {"readme.txt": f"Stable tag: 1.2.1\n\n= 1.2.1 - 2026-02-02 =\n{ENTRY}"}),
+            ("what preparing 1.2.1 changes: readme.txt", {"readme.txt": replace("tag: 1.2.0", "tag: 1.2.10")}, {}),
+            ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": "VERSION = '1.1.9'\nVERSION = '1.2.1'\n"}, {}),
+            ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": "VERSION = '1.2.1'\nVERSION = '1.2.0'\n"}, {"src/version.php": lambda text: text}),
             ("at 1.2.1, but its changelog.txt doesn't start with", {"package.json": replace("1.2.0", "1.2.1")}, {}),
         ):
             with self.subTest(reason):
@@ -463,6 +466,13 @@ class BackportTest(unittest.TestCase):
         self.git("commit", "--quiet", "--allow-empty", "--message", "Prepare 1.2.0")
         self.head_ref = f"prepare/1.2.0-{self.git('rev-parse', self.base)[:12]}"
         self.assertAccepted()
+        # changelogger has nothing to do then.
+        for content in (replace(ENTRY + RELEASED, RELEASED + ENTRY), lambda text: text.rstrip("\n")):
+            self.git("switch", "--quiet", "--force-create", "backport", self.base)
+            self.commit({"changelog.txt": content})
+            self.assertRejected("changelog.txt can't change")
+        self.git("switch", "--quiet", "--force-create", "backport", self.base)
+        self.git("commit", "--quiet", "--allow-empty", "--message", "Prepare 1.2.0")
         self.head_ref = f"prepare/1.2.0-{'0' * 12}"
         self.assertRejected("A preparation is one commit on the tip of release/1.2")
 
@@ -519,12 +529,16 @@ class BackportTest(unittest.TestCase):
                 self.assertRejected(f"which changelog line changelog/{name} becomes")
                 self.git("branch", "--force", self.base, f"{self.base}~1")
 
-    def test_a_preparation_from_a_fork(self):
+    def test_prepare_branches_that_are_not_from_central(self):
         self.git("switch", "--quiet", self.base)
         self.commit({"changelog/fix-a": change_file("Fixed a.")})
         self.prepare()
-        for self.head_repo in ("fork/example", None):
-            self.assertRejected("No commit here names a trunk commit")
+        for self.head_repo, self.author in (("fork/example", "Bot"), (None, "Bot"), ("woocommerce/example", "User")):
+            self.assertRejected("Only central opens pull requests from prepare/ branches")
+        self.pick(self.land({"src/a.php": edit(3)}))
+        for self.author in ("Bot", "User"):
+            for self.head_ref in ("prepare/1.2.1", "prepare/fix", "prepare/1.2.1-0123456789abc"):
+                self.assertRejected("For a backport, use another branch name")
 
     def test_other_base_branches(self):
         self.pick(self.land({"src/a.php": edit(3)}))

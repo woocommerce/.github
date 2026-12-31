@@ -200,12 +200,12 @@ Try the ruleset on one repository first. Confirm that central can still create t
 
 The check has these limits:
 
-- The name `prepare/X.Y.Z-<base>` proves nothing about who opened the PR. Anyone with write access can open a preparation, and it passes if its content is right. Don't merge one that central didn't open, or any other PR from a branch that starts with `prepare/`. Central then refuses to release from that branch until someone repairs it, as release-central's README describes, and preparing the version again doesn't help.
+- Branch names that start with `prepare/` are only for central, and the check refuses them from a person or a fork. It can't tell which bot opened a PR, or who pushed to its branch later. Don't merge a preparation that central didn't make: central then refuses to release from the branch until someone repairs it, as release-central's README describes, and preparing the version again doesn't help.
 - It works out what a preparation has to change, but doesn't see the run that made it. The "tested up to" versions and the changelog date can be anything.
-- Anyone with write access can create a version tag, because **Build and tag** does that with the workflow's own token. A tag made by hand blocks the line's next preparations until an admin deletes it, or releases an approved preparation without the backports merged after it. It can't release anything that wasn't approved.
+- Anyone with write access can create a version tag, because **Build and tag** does that with the workflow's own token. A tag made by hand blocks the line's next preparations until an admin deletes it. On an approved preparation's merge commit, it lets **Build and tag** release that commit without the backports merged after it. It can't release anything that wasn't approved.
 - GitHub doesn't start it for PRs opened with a workflow's `GITHUB_TOKEN`, for PRs that were open before the ruleset, or when a PR's base branch changes. Push a commit, or close and reopen the PR.
 - A PR moved from one release branch to another keeps the result from the first one, so it can merge unchecked. Close and reopen it before merging.
-- GitHub doesn't run it again when the release branch moves. Update a backport from the release branch if another one merged after the check passed. A preparation has to be made again, and **Build and tag** refuses one that landed on a branch that had moved.
+- GitHub doesn't run it again when the release branch moves. Update a backport from the release branch if another one merged after the check passed. A preparation has to be made again. **Build and tag** refuses a patch whose preparation landed on a branch that had moved.
 - It accepts a commit that was reverted on trunk later. Reviewers have to catch that.
 
 ## When Dependabot cannot update a plugin dependency

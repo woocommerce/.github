@@ -182,12 +182,16 @@ jobs:
               had, has = Counter(before or []), Counter(after or [])
               if not has or had - has or not new.issuperset(has - had) or texts((has - had).elements()) != Counter(set(texts(new))):
                   fail(f"changelog.txt has to start with {version}, and list exactly its change files there.")
+              if not new and blobs(head, "changelog.txt") != blobs(base, "changelog.txt"):
+                  fail("changelog.txt can't change, because no change file has text for users.")
               if b"\n".join(kept).rstrip(b"\n") != b"\n".join(others).rstrip(b"\n"):
                   fail(f"changelog.txt changes outside {version}.")
               woo = settings(base, "package.json", "config", "woo")
               listed, wanted = split(lines(head, "readme.txt"), version)[0], after
               if not (woo.get("release") or {}).get("readmeChangelog"):
                   wanted = split(lines(base, "readme.txt"), version)[0]
+              elif not any(line.startswith(b"== Changelog ==") for line in lines(base, "readme.txt")):
+                  fail(f"readme.txt has no == Changelog == section to list {version} in. Add it on trunk and backport that first.")
               if listed != wanted:
                   fail(f"readme.txt doesn't list the same changes as changelog.txt for {version}.")
 
@@ -213,16 +217,16 @@ jobs:
                   return re.sub(rb"(WC tested up to: )[0-9.]+", rb"\1", content) if path in ("readme.txt", main) else content
 
               different = {path for status, _, _, path in changes(base, head) if status == "T"}
-              # update_version.sh leaves a string alone that isn't at the old version.
+              # update_version.sh leaves a string alone that isn't at the old version. Read them like check_versions.sh.
               if settings(head, "package.json").get("version") != version:
                   different.add("package.json")
-              if not any(re.match(rb" *\* Version: %s(?![0-9.])" % re.escape(version.encode()), line) for line in lines(head, main)):
-                  different.add(main)
-              for file, pattern in strings:
-                  now = pattern.lstrip("^").replace("%s", version, 1).encode()
-                  if not any(line.startswith(now) or pattern[0] != "^" and now in line for line in lines(head, file)):
+              for file, pattern in [(main, "* Version: %s"), *strings[1:]]:
+                  start, _, end = pattern.lstrip("^").encode().partition(b"%s")
+                  found = [line.partition(start)[2] for line in lines(head, file) if (line.startswith(start) if pattern[0] == "^" else start in line)]
+                  found = [re.split(re.escape(end) or rb"\s", rest, maxsplit=1)[0] for rest in found if end in rest]
+                  if found[:1] != [version.encode()]:
                       different.add(file)
-              for _, _, _, path in changes(base, head):
+              for path in {path for _, _, _, path in changes(base, head)} | {main, *(file for file, _ in strings)}:
                   if path in compiled or path == "changelog.txt":
                       continue
                   was, now = blobs(base, path), blobs(head, path)
@@ -232,10 +236,13 @@ jobs:
                   fail(f"These files don't have exactly what preparing {version} changes: {names(different)}.")
               print(f"This pull request only prepares {version}.")
 
-          # Central prepares every release from its own branch in this repository, and checks that its app opened
-          # the pull request. The name gets nobody a looser check.
-          preparation = re.fullmatch(r"prepare/([0-9]+\.[0-9]+\.[0-9]+)-([0-9a-f]{12})", pr["head"]["ref"])
-          if preparation and (pr["head"]["repo"] or {}).get("full_name") == pr["base"]["repo"]["full_name"]:
+          # Central prepares every release from its own branch in this repository. It checks that its app made it, and
+          # stops releasing from a branch that merged any other prepare/ branch.
+          if pr["head"]["ref"].startswith("prepare/"):
+              preparation = re.fullmatch(r"prepare/([0-9]+\.[0-9]+\.[0-9]+)-([0-9a-f]{12})", pr["head"]["ref"])
+              ours = (pr["head"]["repo"] or {}).get("full_name") == pr["base"]["repo"]["full_name"] and pr["user"]["type"] == "Bot"
+              if not preparation or not ours:
+                  fail("Only central opens pull requests from prepare/ branches. To prepare a release, press Prepare release in Releases V2. For a backport, use another branch name.")
               check_preparation(*preparation.groups())
               raise SystemExit(0)
 

@@ -39,7 +39,7 @@ def prepared(old, version, entries, files):
     """What Start release changes for a version that wasn't prepared before."""
     bump, latest = replace(old, version), "1.1.0" if old == "1.1.4" else old
     section = replace(f"= {latest} -", f"= {version} - 2026-02-02 =\n{entries}\n= {latest} -")
-    return {"package.json": bump, "plugin.php": bump, "changelog.txt": section,
+    return {"package.json": bump, "plugin.php": bump, "src/version.php": bump, "changelog.txt": section,
             "readme.txt": lambda text: section(replace(f"tag: {old}", f"tag: {version}")(text)), **files}
 
 
@@ -73,10 +73,11 @@ class BackportTest(unittest.TestCase):
         commit(cls.template, "Plugin", {
             "composer.json": json.dumps({"extra": {"changelogger": {"types": {"add": "Add", "fix": "Fix"}}}}),
             "src/a.php": BODY, "src/b.php": BODY, "src/old.php": "old\n", "changelog/silent": SILENT,
-            "changelog/start": change_file("Released change."), "changelog/.gitkeep": "", "package.json": '{"version": "1.1.4"}\n',
-            "plugin.php": " * Version: 1.1.4\n * WC tested up to: 11.2\n",
+            "changelog/start": change_file("Released change."), "changelog/.gitkeep": "", "package.json": json.dumps({"name": "plugin", "version": "1.1.4", "config": {"woo": {
+                "versionPatterns": [{"file": "src/version.php", "pattern": "^VERSION = '%s'"}], "release": {"readmeChangelog": True}}}}),
+            "plugin.php": "* Version: 1.1.4\n * WC tested up to: 11.2\n", "src/version.php": "VERSION = '1.1.4'\n",
             "changelog.txt": "*** Changelog ***\n\n= 1.1.0 - 2026-01-01 =\n* Fix - Earlier.\n",
-            "readme.txt": "=== Plugin ===\nStable tag: 1.1.4\nTested up to: 6.9\n\n== Changelog ==\n\n= 1.1.0 - 2026-01-01 =\n* Fix - Earlier.\n",
+            "readme.txt": "=== Plugin ===\nStable tag: 1.1.4\nTested up to: 6.9\n\n= Why? =\nBecause.\n\n== Changelog ==\n\n= 1.1.0 - 2026-01-01 =\n* Fix - Earlier.\n",
         })
         git(cls.template, "switch", "--quiet", "--create", "release/1.2")
         commit(cls.template, "Prepare 1.2.0", prepared("1.1.4", "1.2.0", RELEASED, {"changelog/start": None, "changelog/silent": None}))
@@ -271,6 +272,8 @@ class BackportTest(unittest.TestCase):
         revert = self.land({"src/a.php": edit(3), "changelog/renamed": None})
         self.pick(revert)
         self.assertRejected("release/1.2 already lists what this takes back: * Fix - Released change. Land a change file")
+        self.pick(revert, self.land({"changelog/quiet": SILENT}))
+        self.assertRejected("Land a change file with text for users")
         self.pick(revert, self.land({"changelog/revert": change_file("Took back the released change.")}))
         self.assertAccepted()
         # The changelog has no line for these.
@@ -293,31 +296,38 @@ class BackportTest(unittest.TestCase):
 
     def test_a_preparation(self):
         self.git("switch", "--quiet", self.base)
-        self.commit({"src/a.php": edit(3, "@since x.x.x"), "tests/a.php": "x.x.x\n", "changelog/fix-a": change_file("Fixed a."), "changelog/silent": SILENT})
-        done = {"src/a.php": replace("x.x.x", "1.2.1"), "changelog/fix-a": None, "changelog/silent": None}
-        self.prepare(files={**done, "plugin.php": " * Version: 1.2.1\n * WC tested up to: 11.4\n"})
+        self.commit({"src/a.php": edit(3, "@since x.x.x"), "src/db.php": "VERSION = '1.2.0'\n", "src/version.php": "VERSION = '1.2.0'\nMIN_VERSION = '1.2.0'\n", "tests/a.php": "x.x.x\n", "changelog/fix-a": change_file("Fixed a."), "changelog/silent": SILENT})
+        done = {"src/a.php": replace("x.x.x", "1.2.1"), "changelog/fix-a": None, "changelog/silent": None,
+                "src/version.php": "VERSION = '1.2.1'\nMIN_VERSION = '1.2.0'\n"}
+        both = prepared("1.2.0", "1.2.1", ENTRY, {})
+        self.prepare(files={**done, "readme.txt": lambda text: both["readme.txt"](text).replace("to: 6.9", "to: 7.0"), "plugin.php": "* Version: 1.2.1\n * WC tested up to: 11.4\n"})
         self.assertAccepted()
         extra = "* Fix - Extra.\n"
         for reason, files in (
             ("changelog/silent", {"changelog/silent": SILENT}),
             ("x.x.x was not replaced in: src/a.php", {"src/a.php": BODY.replace("line 3\n", "@since x.x.x\n")}),
-            ("part of preparing 1.2.1: src/a.php", {"src/a.php": BODY.replace("line 3\n", "@since 1.2.2\n")}),
-            ("part of preparing 1.2.1: src/b.php", {"src/b.php": edit(5)}),
-            ("part of preparing 1.2.1: src/b.php", {"src/b.php": BODY.rstrip("\n")}),
-            ("part of preparing 1.2.1: src/new.php", {"src/new.php": "new\n"}),
-            ("part of preparing 1.2.1: src/old.php", {"src/old.php": None}),
-            ("part of preparing 1.2.1: changelog/.gitkeep", {"changelog/.gitkeep": None}),
-            ("part of preparing 1.2.1: tests/a.php", {"tests/a.php": "1.2.1\n"}),
-            ("part of preparing 1.2.1: plugin.php", {"plugin.php": " * Version: 1.2.1\n * WC tested up to: 11.2 or so\n"}),
-            ("part of preparing 1.2.1: readme.txt", {"readme.txt": lambda text: prepared("1.2.0", "1.2.1", ENTRY, {})["readme.txt"](text) + "More.\n"}),
-            ("package.json isn't at 1.2.1", {"package.json": lambda text: text}),
+            ("what preparing 1.2.1 changes: src/a.php", {"src/a.php": BODY.replace("line 3\n", "@since 1.2.2\n")}),
+            ("what preparing 1.2.1 changes: src/b.php", {"src/b.php": BODY.rstrip("\n")}),
+            ("what preparing 1.2.1 changes: src/db.php", {"src/db.php": replace("1.2.0", "1.2.1")}),
+            ("what preparing 1.2.1 changes: src/new.php", {"src/new.php": "new\n"}),
+            ("what preparing 1.2.1 changes: src/old.php", {"src/old.php": None}),
+            ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": lambda text: text}),
+            ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": replace("1.2.0", "1.2.1")}),
+            ("what preparing 1.2.1 changes: changelog/.gitkeep", {"changelog/.gitkeep": None}),
+            ("what preparing 1.2.1 changes: tests/a.php", {"tests/a.php": "1.2.1\n"}),
+            ("what preparing 1.2.1 changes: plugin.php", {"plugin.php": "* Version: 1.2.1\n * WC tested up to: 11.2 or so\n"}),
+            ("what preparing 1.2.1 changes: plugin.php", {"plugin.php": "* Version: 1.2.0\n * WC tested up to: 11.4\n"}),
+            ("what preparing 1.2.1 changes: readme.txt", {"readme.txt": lambda text: prepared("1.2.0", "1.2.1", ENTRY, {})["readme.txt"](text) + "More.\n"}),
+            ("what preparing 1.2.1 changes: package.json", {"package.json": lambda text: text}),
             ("start with 1.2.1, and list exactly", {"changelog.txt": lambda text: text}),
             ("start with 1.2.1, and list exactly", prepared("1.2.0", "1.2.1", ENTRY + extra, done)),
             ("start with 1.2.1, and list exactly", prepared("1.2.0", "1.2.1", "", done)),
+            ("start with 1.2.1, and list exactly", prepared("1.2.0", "1.2.1", ENTRY * 2, done)),
             ("start with 1.2.1, and list exactly", prepared("1.2.0", "1.2.1", "* Add - Fixed a.\n", done)),
             ("start with 1.2.1, and list exactly", {"changelog.txt": lambda text: f"{text}\n= 1.2.1 - 2026-02-02 =\n{ENTRY}"}),
             ("changelog.txt changes outside 1.2.1", {"changelog.txt": lambda text: prepared("1.2.0", "1.2.1", ENTRY, {})["changelog.txt"](text) + extra}),
             ("doesn't list the same changes", {"readme.txt": prepared("1.2.0", "1.2.1", extra, {})["readme.txt"]}),
+            ("doesn't list the same changes", {"readme.txt": replace("tag: 1.2.0", "tag: 1.2.1")}),
         ):
             with self.subTest(reason, files=list(files)):
                 self.prepare(files={**done, **files})
@@ -325,12 +335,36 @@ class BackportTest(unittest.TestCase):
         self.prepare(files=done)
         (self.repo / "src/b.php").chmod(0o755)
         self.git("commit", "--quiet", "--all", "--amend", "--no-edit")
-        self.assertRejected("part of preparing 1.2.1: src/b.php")
+        self.assertRejected("what preparing 1.2.1 changes: src/b.php")
 
     def test_equal_changelog_texts(self):
         self.git("switch", "--quiet", self.base)
         self.commit({"changelog/one": change_file("Fixed a."), "changelog/two": change_file("Fixed a.", "add")})
         self.prepare(changes=(("changelog/one", None), ("changelog/two", None)))
+        self.assertAccepted()
+        self.release()
+        # changelogger only compares new entries with each other.
+        self.git("switch", "--quiet", self.base)
+        self.commit({"changelog/three": change_file("Fixed a.", "add")})
+        for entries, accepted in ((f"* Add - Fixed a.\n{ENTRY}", True), (ENTRY, False)):
+            self.prepare(files={
+                **{name: lambda text: text for name in ("package.json", "plugin.php", "src/version.php")},
+                **{name: replace(ENTRY, entries) for name in ("changelog.txt", "readme.txt")},
+            }, changes=(("changelog/three", None),))
+            self.assertAccepted() if accepted else self.assertRejected("start with 1.2.1, and list exactly")
+
+    def test_a_placeholder_in_a_change_file(self):
+        self.git("switch", "--quiet", self.base)
+        self.commit({"changelog/fix.txt": change_file("Fixed since x.x.x."), "changelog/fix": change_file("Kept x.x.x.")})
+        self.prepare(entries="* Fix - Fixed since 1.2.1.\n* Fix - Kept x.x.x.\n", changes=(("changelog/fix.txt", None), ("changelog/fix", None)))
+        self.assertAccepted()
+
+    def test_a_readme_without_a_synced_changelog(self):
+        self.git("switch", "--quiet", self.base)
+        self.commit({"package.json": replace("true", "false"), "changelog/fix-a": change_file("Fixed a.")})
+        self.prepare()
+        self.assertRejected("doesn't list the same changes")
+        self.prepare(files={"readme.txt": replace("tag: 1.2.0", "tag: 1.2.1")})
         self.assertAccepted()
 
     def test_preparing_a_version_again(self):
@@ -340,7 +374,7 @@ class BackportTest(unittest.TestCase):
         both = {name: lambda text: text.replace("2026-02-02", "2026-02-03").replace(RELEASED, ENTRY + RELEASED) for name in ("changelog.txt", "readme.txt")}
         done = {**both, "src/a.php": replace("x.x.x", "1.2.0")}
         def again(files):
-            self.prepare("1.2.0", {**{name: lambda text: text for name in ("package.json", "plugin.php")}, **files})
+            self.prepare("1.2.0", {**{name: lambda text: text for name in ("package.json", "plugin.php", "src/version.php")}, **files})
         again(done)
         self.assertAccepted()
         again({**done, "changelog.txt": lambda text: text.replace(RELEASED, ENTRY)})
@@ -352,8 +386,10 @@ class BackportTest(unittest.TestCase):
         # Nothing to add, but someone can approve what's there.
         self.git("switch", "--quiet", "backport")
         self.git("commit", "--quiet", "--allow-empty", "--message", "Prepare 1.2.0")
-        self.head_ref = f"prepare/1.2.0-{'0' * 12}"
+        self.head_ref = f"prepare/1.2.0-{self.git('rev-parse', self.base)[:12]}"
         self.assertAccepted()
+        self.head_ref = f"prepare/1.2.0-{'0' * 12}"
+        self.assertRejected("A preparation is one commit on the tip of release/1.2")
 
     def test_a_preparation_of_the_wrong_version(self):
         self.git("switch", "--quiet", self.base)
@@ -366,6 +402,13 @@ class BackportTest(unittest.TestCase):
         self.prepare("1.2.2", old="1.2.1", changes=())
         self.assertRejected("release/1.2 is at 1.2.1, which was not released")
 
+    def test_a_patch_of_a_line_without_a_release(self):
+        self.git("tag", "--delete", "1.2.0")
+        self.git("switch", "--quiet", self.base)
+        self.commit({"changelog/fix-a": change_file("Fixed a.")})
+        self.prepare("1.2.1")
+        self.assertRejected("1.2.1 can't be the next release of 1.2, which starts with 1.2.0")
+
     def test_a_preparation_of_an_older_tip(self):
         self.git("switch", "--quiet", self.base)
         self.commit({"changelog/fix-a": change_file("Fixed a.")})
@@ -376,6 +419,30 @@ class BackportTest(unittest.TestCase):
         self.git("switch", "--quiet", "backport")
         self.git("merge", "--quiet", "--no-edit", self.base)
         self.assertRejected("A preparation is one commit on the tip of release/1.2")
+
+    def test_a_preparation_with_a_second_commit(self):
+        self.git("switch", "--quiet", self.base)
+        self.commit({"changelog/fix-a": change_file("Fixed a.")})
+        self.prepare()
+        self.commit({"src/b.php": edit(3)})
+        self.assertRejected("A preparation is one commit on the tip of release/1.2")
+
+    def test_a_preparation_without_changes(self):
+        self.prepare(entries="", changes=())
+        self.assertRejected("start with 1.2.1, and list exactly")
+
+    def test_change_files_without_a_single_line(self):
+        for name, content in (
+            ("odd", change_file("Odd.", "other")),
+            ("joined", "Significance: patch\nType: fix\nFixed a.\n"),
+            ("long", change_file("One.\nTwo.")),
+        ):
+            with self.subTest(name):
+                self.git("switch", "--quiet", self.base)
+                self.commit({f"changelog/{name}": content})
+                self.prepare(changes=((f"changelog/{name}", None),))
+                self.assertRejected(f"which changelog line changelog/{name} becomes")
+                self.git("branch", "--force", self.base, f"{self.base}~1")
 
     def test_a_preparation_from_a_fork(self):
         self.git("switch", "--quiet", self.base)

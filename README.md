@@ -172,15 +172,15 @@ This is for plugins that release every `X.Y.Z` from one `release/X.Y` branch, wh
 1. Merge the fix to trunk.
 2. Create a branch from `release/X.Y` and run `git cherry-pick -x <commit>` for the commit the trunk PR landed as. For a merge commit, add `-m 1`. Pick several in the order they landed, and keep one commit for each: the check reads only the last `cherry picked from` line of a commit.
 3. Change nothing else. Leave the new file in `changelog/` and `x.x.x` as they are, whether or not the version was already prepared or tagged. The next preparation takes care of them.
-4. Open a PR into `release/X.Y`. If the trunk PR had the `no changelog` label, this one needs it too. To pick up later changes to the release branch, update the PR from that branch, never from trunk.
+4. Open a PR into `release/X.Y`. If the trunk PR had the `no changelog` label, add it here too. To pick up later changes to the release branch, update the PR from that branch, never from trunk.
 
 If the version was already prepared but not tagged, prepare it again after merging the backport.
 
 The `(cherry picked from commit …)` lines only tell the check which commits to compare. It then checks that each one landed on trunk after the release branch was cut, applies them to the release branch itself, and compares every file and file mode with the PR. A missing change fails as an extra one does.
 
-A trunk commit that conflicts with the release branch fails, even if the PR resolves the conflict. So does a PR that needs a different change on the release branch. Backport what the fix builds on too, or leave it for the next minor release. No label or comment makes the check pass.
+A trunk commit that conflicts with the release branch fails, even if the PR resolves the conflict. So does a PR that needs a different change on the release branch. Backport what the fix builds on too, or leave it for the next minor release. A fix next to an `x.x.x` that a preparation already replaced also conflicts, because trunk still has `x.x.x` there. Before you land such a fix, put that version on trunk, for example by merging the **Update trunk** PR. No label or comment makes the check pass.
 
-A commit that takes back a change often just removes its change file. If the release branch's changelog already lists that change, the backport also needs a new change file that says it was taken back. Land that on trunk and pick it too.
+A commit that takes back a change often just removes its change file. If the release branch's changelog already lists that change, the backport also needs a new change file that says it was taken back. Land that on trunk in a PR of its own and pick it too.
 
 ### Requiring the check
 
@@ -192,16 +192,16 @@ Target the plugin repositories and the branch pattern `release/*`, with these ru
 - **Require a pull request before merging**, with only merge commits and squash merging allowed. **Rebase and merge** replays the PR's commits one by one, so it can land changes that the checked result doesn't have. A rule can't ask for an approval on preparation PRs only. Central and **Build and tag** check theirs before they release.
 - **Block force pushes** and **Restrict deletions**. The release branch stays for the line's later patches.
 
-The check trusts what is already on the release branch. Add a second ruleset for the same branches with only **Restrict creations**, and let only the identity that central uses bypass it. That identity can't be `GITHUB_TOKEN`, or anything else that a workflow on another branch of the plugin can use. Otherwise anyone with write access can create a release branch with changes that never landed on trunk. Keep the rulesets separate so that this identity can't skip the check. The check trusts trunk too, so trunk has to require PRs and block force pushes.
+The check trusts what is already on the release branch. Add a second ruleset for the same branches with only **Restrict creations**, and let only the identity that central uses bypass it. That identity can't be `GITHUB_TOKEN`, or anything else that a workflow on another branch of the plugin can use. Otherwise anyone with write access can create a release branch with changes that never landed on trunk. Keep the rulesets separate so that this identity can't skip the check. The check trusts trunk too, so trunk has to require PRs and block force pushes. A version's tag says which commit shipped, so add a tag ruleset for `*.*.*` with **Restrict updates** and **Restrict deletions**.
 
-If the plugin runs `Validate @version Tag` on PRs into release branches, make it skip `prepare/` branches. It wants `x.x.x`, which a preparation replaces with the version.
+Check what else the plugin runs on PRs into release branches. `Validate @version Tag` has to skip `prepare/` branches, because it wants `x.x.x`, which a preparation replaces with the version. The [changelog check](actions/check-changelog/action.yml) wants a new change file, so central gives its preparation PRs the `no changelog` label.
 
-Try the ruleset on one repository first. Confirm that central can still create the branch, that nobody else can create one, that a direct push is refused, that **Rebase and merge** isn't offered, that a correct backport and a preparation pass, that one with an extra change can't merge, and that a commit that passed in a PR into one release branch still can't merge into another without its own run. To change the check, land it here and then update the pinned SHA.
+Try the ruleset on one repository first. Confirm that central can still create the branch, that nobody else can create one, that a direct push is refused, that **Rebase and merge** isn't offered, that a correct backport and a preparation pass, that one with an extra change can't merge, and that a commit that passed in one PR still needs its own run in a new PR into another release branch. To change the check, land it here and then update the pinned SHA.
 
 The check has these limits:
 
 - The name `prepare/X.Y.Z-<base>` proves nothing about who opened the PR. Anyone with write access can open a preparation, and it passes if its content is right. **Build and tag** and central refuse to release it, and preparing the version again gets past it.
-- It compares a preparation with what the steps should do, not with the run that made it. The "tested up to" versions can be any number.
+- It works out what a preparation has to change, but doesn't see the run that made it. The "tested up to" versions and the changelog date can be anything.
 - GitHub doesn't start it for PRs opened with a workflow's `GITHUB_TOKEN`, for PRs that were open before the ruleset, or when a PR's base branch changes. Push a commit, or close and reopen the PR.
 - A PR moved from one release branch to another keeps the result from the first one, so it can merge unchecked. Close and reopen it before merging.
 - GitHub doesn't run it again when the release branch moves. Update a backport from the release branch if another one merged after the check passed. A preparation has to be made again, and **Build and tag** refuses one that landed on a branch that had moved.

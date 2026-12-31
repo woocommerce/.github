@@ -186,17 +186,20 @@ A commit that takes back a change often just removes its change file. If the rel
 
 Don't require this check by its name. Any workflow on the PR's own branch can report a check with the same name. An organization ruleset can require the workflow file itself, from this repository at a fixed commit, so a PR can't change what runs. An organization owner has to create it. Nothing enforces the check until then.
 
-Target the plugin repositories and the branch pattern `release/*`, with these rules and an empty bypass list:
+Create two organization rulesets for the plugin repositories and the branch pattern `release/*`. A bypass covers a whole ruleset, and nobody may skip the check. Both have **Require a pull request before merging**, with only merge commits and squash merging allowed. **Rebase and merge** replays the PR's commits one by one, so it can land changes that the checked result doesn't have.
+
+The first, **Backports**, has an empty bypass list and these rules:
 
 - **Require workflows to pass before merging**: `.github/workflows/check-release-backport.yml` from `woocommerce/.github`, pinned to a reviewed commit SHA. Select **Do not require workflows on creation**, or central can't create the branch.
-- **Require a pull request before merging**, with only merge commits and squash merging allowed. **Rebase and merge** replays the PR's commits one by one, so it can land changes that the checked result doesn't have. A rule can't ask for an approval on preparation PRs only. For a patch, central and **Build and tag** check that before they release it.
 - **Block force pushes** and **Restrict deletions**. The release branch stays for the line's later patches.
+
+The second, **Approvals**, asks for one approval on every PR into the branch. Its pull request rule also has **Require approval of the most recent reviewable push** and **Dismiss stale pull request approvals when new commits are pushed**, so neither the PR's author nor whoever pushed last can give that approval. Only the repository admin role bypasses it, with **For pull requests only**. An admin can then merge a backport without an approval. Don't do that with a patch's preparation PR: central and **Build and tag** refuse the patch unless someone approved it before it was merged.
 
 The check trusts trunk, so trunk has to require PRs and block force pushes. A version's tag says which commit shipped, so add a repository tag ruleset for `*.*.*` with **Restrict updates** and **Restrict deletions**, and let only the repository admin role bypass it. An admin has to delete the tag of a version that must never ship before that version can be prepared again.
 
 Check what else the plugin runs on PRs into release branches. `Validate @version Tag` has to skip `prepare/` branches, because it wants `x.x.x`, which a preparation replaces with the version. The [changelog check](actions/check-changelog/action.yml) wants a new change file, so central gives its preparation PRs the `no changelog` label.
 
-Try the ruleset on one repository first. Confirm that central can still create the branch, that a direct push is refused, that **Rebase and merge** isn't offered, that a correct backport and a preparation pass, that one with an extra change can't merge, and that a commit that passed in one PR still needs its own run in a new PR into another release branch. To change the check, land it here and then update the pinned SHA.
+Try the rulesets on one repository first. Confirm that central can still create the branch, that a direct push is refused, that a PR needs someone else's approval, that **Rebase and merge** isn't offered, that a correct backport and a preparation pass, that one with an extra change can't merge, and that a commit that passed in one PR still needs its own run in a new PR into another release branch. To change the check, land it here and then update the pinned SHA.
 
 The check has these limits:
 
@@ -235,7 +238,7 @@ After E2E passes, use **Re-run failed jobs** to retry publishing, deployment, or
 
 ### Releases deployed by release-central
 
-Plugins onboarded to `Automattic/release-central` call `plugin-release-start-central.yml` and `plugin-release-central.yml` instead, and move both callers together. **Prepare release** runs Composer packages from `release/X.Y`, so before a plugin calls it, require PRs and the release backport check on `release/*`. These workflows take no secrets: the first uploads the release patch, the second stops after the GitHub release, and central does the rest. Copy the inputs and permissions from each workflow's header. They don't send Slack messages or publish QIT packages.
+Plugins onboarded to `Automattic/release-central` call `plugin-release-start-central.yml` and `plugin-release-central.yml` instead, and move both callers together. **Prepare release** runs Composer packages from `release/X.Y`, so before a plugin calls it, set up the [rulesets for `release/*`](#requiring-the-check). These workflows take no secrets: the first uploads the release patch, the second stops after the GitHub release, and central does the rest. Copy the inputs and permissions from each workflow's header. They don't send Slack messages or publish QIT packages.
 
 Start and retry both workflows from Releases V2, not from GitHub's Actions tab. Central accepts only the first attempt of a build that Releases V2 started. **Publish release** refuses a rerun, but not a run started by hand, which leaves a GitHub release that central won't deploy. If an earlier build already released the version, follow the troubleshooting table in release-central's README before you press **Build and tag** again. If only the private plugin cleanup failed, delete that cache by hand, because rerunning the job also makes central refuse the build.
 

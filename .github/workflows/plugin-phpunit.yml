@@ -13,6 +13,10 @@ name: PHP Unit Tests
 on:
   workflow_call:
     inputs:
+      local-ci-decisions:
+        description: Verified receipt decisions from pull request CI.
+        type: string
+        default: '{}'
       checkout-ref:
         type: string
       # `unit` runs config.woo.phpunit.legs, `integration` runs config.woo.integration.legs.
@@ -74,6 +78,8 @@ jobs:
           REQUESTED_WC: ${{ inputs.wc-version != 'latest' && inputs.wc-version != 'stable' && inputs.wc-version || '' }}
           REQUESTED_PHP: ${{ inputs.php-version }}
           CONFIG: ${{ steps.config.outputs.json }}
+          # Only ordinary PR unit legs use the same inputs as the local planner.
+          LOCAL_CI: ${{ github.event_name == 'pull_request' && inputs.suite == 'unit' && !inputs.scheduled && !inputs.trusted-plugins && inputs.checkout-ref == '' && inputs.php-version == '' && inputs.wp-version == '' && inputs.wc-version == '' && inputs.local-ci-decisions || '{}' }}
           CONFIG_READER: ${{ steps.config.outputs.reader }}
         run: |
           # Sourced from https://github.com/WordPress/gutenberg/blob/d181ce44648e6af799264ccae0eb48d0237579ba/.github/workflows/unit-test.yml#L95
@@ -99,6 +105,12 @@ jobs:
           matrix=$(bash "$CONFIG_READER" --phpunit-matrix)
           jq -e 'length > 0' <<< "$matrix" > /dev/null || { echo "::error::No PHPUnit legs for the $SUITE suite."; exit 1; }
           matrix=$(jq -c '(.[] | select(.provision == "hook" and .env.WOO_PHPUNIT_COMPOSER_ONLY == "1")).provision = "composer"' <<< "$matrix")
+          if [[ $LOCAL_CI != '{}' ]]; then
+            matrix=$(jq -c --argjson decisions "$LOCAL_CI" '
+              map(if .coverage == false and .provision == "install" and .pluginVersions == {} then
+                . + {localCi: $decisions["CI / PHP / " + .label]}
+              else . end)' <<< "$matrix")
+          fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           jq -r '.[] | "- \(.label)"' <<< "$matrix" >> "$GITHUB_STEP_SUMMARY"
 
@@ -155,6 +167,7 @@ jobs:
           versions: ${{ toJSON(matrix.pluginVersions) }}
 
       - name: Checkout repository
+        if: ${{ matrix.localCi.substituted != true }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.checkout-ref }}
@@ -162,6 +175,7 @@ jobs:
 
       # Site hooks may build assets or start wp-env.
       - name: Set up PHP, the Composer cache and Node.js
+        if: ${{ matrix.localCi.substituted != true }}
         id: setup
         uses: $/actions/setup-plugin-env
         with:
@@ -175,19 +189,20 @@ jobs:
           composer-cache: ${{ inputs.checkout-ref == '' }}
 
       - name: Install Subversion
-        if: matrix.provision == 'install'
+        if: ${{ matrix.localCi.substituted != true && matrix.provision == 'install' }}
         run: |
           command -v svn && exit 0
           sudo apt-get update --allow-releaseinfo-change
           sudo apt-get install -y subversion
 
       - name: Start MySQL
-        if: matrix.provision != 'composer'
+        if: ${{ matrix.localCi.substituted != true && matrix.provision != 'composer' }}
         run: |
           sudo systemctl start mysql.service
           mysql -V
 
       - name: Install dependencies
+        if: ${{ matrix.localCi.substituted != true }}
         run: |
           composer install --prefer-dist --no-progress --no-ansi --no-interaction --optimize-autoloader --ignore-platform-reqs
           echo "${PWD}/vendor/bin" >> "$GITHUB_PATH"
@@ -196,7 +211,7 @@ jobs:
       # WooCommerce's dependencies get their own cache, keyed by its composer.lock.
       - name: Restore WooCommerce Composer downloads
         id: wc-composer-cache
-        if: matrix.provision == 'install' && inputs.checkout-ref == ''
+        if: ${{ matrix.localCi.substituted != true && matrix.provision == 'install' && inputs.checkout-ref == '' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.setup.outputs.composer-cache-dir }}
@@ -208,19 +223,19 @@ jobs:
       # bin/install.sh installs WordPress to /tmp/wordpress, its test library to
       # /tmp/wordpress-tests-lib and WooCommerce (the exact requested tag) to /tmp/woocommerce.
       - name: Install WordPress and WooCommerce
-        if: matrix.provision == 'install'
+        if: ${{ matrix.localCi.substituted != true && matrix.provision == 'install' }}
         run: bash ./bin/install.sh wordpress_test root root 127.0.0.1 "$WP_VERSION" "$WC_VERSION"
 
       - name: Hash the WooCommerce composer.lock
         id: wc-composer-lock
-        if: steps.wc-composer-cache.outcome == 'success' && github.event_name != 'pull_request'
+        if: ${{ matrix.localCi.substituted != true && steps.wc-composer-cache.outcome == 'success' && github.event_name != 'pull_request' }}
         run: |
           lock="$WC_CORE_DIR/composer.lock"
           [[ -f "$lock" ]] || { echo "::warning::$lock not found, so WooCommerce's Composer downloads are not saved."; exit 0; }
           echo "hash=$(sha256sum "$lock" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       - name: Save WooCommerce Composer downloads
-        if: steps.wc-composer-lock.outputs.hash != '' && !endsWith(steps.wc-composer-cache.outputs.cache-matched-key, steps.wc-composer-lock.outputs.hash)
+        if: ${{ matrix.localCi.substituted != true && steps.wc-composer-lock.outputs.hash != '' && !endsWith(steps.wc-composer-cache.outputs.cache-matched-key, steps.wc-composer-lock.outputs.hash) }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.setup.outputs.composer-cache-dir }}
@@ -228,16 +243,16 @@ jobs:
 
       # The workflow owns the frozen install so setup-node always has a pnpm store to save.
       - name: Install Node dependencies
-        if: matrix.provision == 'hook' && fromJSON(needs.config.outputs.json).capabilities.js
+        if: ${{ matrix.localCi.substituted != true && matrix.provision == 'hook' && fromJSON(needs.config.outputs.json).capabilities.js }}
         run: pnpm install --frozen-lockfile
 
       # Suites that run elsewhere (for example in wp-env) provision their own site.
       - name: Provision the test site
-        if: matrix.provision == 'hook'
+        if: ${{ matrix.localCi.substituted != true && matrix.provision == 'hook' }}
         run: bash ./bin/hooks/php-tests-provision.sh
 
       - name: Version information
-        if: matrix.provision == 'install'
+        if: ${{ matrix.localCi.substituted != true && matrix.provision == 'install' }}
         run: |
           php -v
           INSTALLED_WP_VERSION=$(php -r 'require "/tmp/wordpress/wp-includes/version.php"; echo $wp_version;')
@@ -250,6 +265,7 @@ jobs:
           fi
 
       - name: Run PHPUnit
+        if: ${{ matrix.localCi.substituted != true }}
         id: tests
         env:
           COVERAGE_ARGS: ${{ matrix.coverage && '--coverage-clover coverage/clover.xml' || '' }}
@@ -259,7 +275,7 @@ jobs:
           composer run "$(jq -r .script <<< "$LEG")" -- $COVERAGE_ARGS
 
       - name: Report coverage
-        if: always()
+        if: ${{ always() && matrix.localCi.substituted != true }}
         uses: $/actions/report-coverage
         with:
           artifact: coverage-php-${{ inputs.suite }}-${{ strategy.job-index }}
@@ -268,9 +284,20 @@ jobs:
 
       # Extra runs that need their own process, such as a group that loads another plugin.
       - name: Run repository PHPUnit steps
+        id: hooks
         if: ${{ !cancelled() && steps.tests.outcome == 'success' && hashFiles('bin/hooks/php-tests.sh') != '' }}
         env:
           SUITE: ${{ inputs.suite }}
         run: |
           eval "$(jq -r '.env | to_entries[] | select(.key | test("^[A-Z][A-Z0-9_]*$")) | "export \(.key)=\(.value | tostring | @sh)"' <<< "$LEG")"
           WOO_PHPUNIT_SCRIPT=$(jq -r .script <<< "$LEG") bash bin/hooks/php-tests.sh
+
+      - name: Report local CI
+        if: ${{ always() && matrix.localCi != null }}
+        continue-on-error: true
+        uses: $/actions/local-ci-receipts
+        with:
+          decision: ${{ toJSON(matrix.localCi) }}
+          ci-outcomes: >-
+            ${{ format('{0},{1}', steps.tests.outcome,
+              steps.hooks.outcome == 'skipped' && hashFiles('bin/hooks/php-tests.sh') == '' && 'not-applicable' || steps.hooks.outcome) }}

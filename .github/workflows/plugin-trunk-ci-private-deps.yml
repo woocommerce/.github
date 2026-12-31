@@ -159,11 +159,12 @@ jobs:
     permissions:
       actions: write
     steps:
-      - uses: $/actions/clean-trunk-dependencies
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: $/actions/clean-private-dependencies
         with:
           cache-key: ${{ needs.deps.outputs.cache-key }}
+          cache-key-prefix: trunk-private-dependencies
+          # Trunk runs are retried with Re-run all jobs, which downloads the files again.
+          keep-hours: 0
 
   results:
     name: Check results

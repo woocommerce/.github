@@ -80,6 +80,15 @@ for ( const broker of [ false, true ] ) {
 		const run = () => spawnSync( 'jq', [ '-en', gate ], {
 			env: { ...process.env, PLAN: JSON.stringify( result ), RESULTS: JSON.stringify( jobs ) },
 		} ).status;
+		if ( broker ) {
+			// A run with a broker cache can pass only after the cleanup job has passed.
+			jobs.deps.outputs = { 'cache-key': 'manual-test-cache' };
+			jobs[ 'deps-cleanup' ] = { result: 'cancelled' };
+			assert.equal( run(), 1 );
+			jobs[ 'deps-cleanup' ].result = 'skipped';
+			assert.equal( run(), 1 );
+			jobs[ 'deps-cleanup' ].result = 'success';
+		}
 		assert.equal( run(), 0 );
 		jobs[ 'php-tests' ].result = 'skipped';
 		assert.equal( run(), 1 );
@@ -87,3 +96,17 @@ for ( const broker of [ false, true ] ) {
 		assert.equal( run(), 1 );
 	} );
 }
+
+test( 'Broker Test Runner waits for cleanup and allows it to skip when the broker was skipped', () => {
+	const workflow = readFileSync( `${ __dirname }/../.github/workflows/plugin-test-runner-private-deps.yml`, 'utf8' );
+	const resultsJob = workflow.match( /\n    results:\n([\s\S]*?)\n    handle-cancelled:/ )[ 1 ];
+	assert.match( resultsJob, /^        needs: \[.*\bdeps-cleanup\b.*\]$/m );
+	const gate = resultsJob.match( /jq -en '([^']+)'/ )[ 1 ];
+	const result = plan( config, { ...request, 'extension-tests': 'Plugin Check' }, true );
+	const jobs = Object.fromEntries( result.jobs.map( ( job ) => [ job, { result: 'success' } ] ) );
+	jobs.deps = { result: 'skipped', outputs: {} };
+	jobs[ 'deps-cleanup' ] = { result: 'skipped' };
+	assert.equal( spawnSync( 'jq', [ '-en', gate ], {
+		env: { ...process.env, PLAN: JSON.stringify( result ), RESULTS: JSON.stringify( jobs ) },
+	} ).status, 0 );
+} );

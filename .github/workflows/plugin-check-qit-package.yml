@@ -3,6 +3,10 @@ name: Check QIT test package
 on:
   workflow_call:
     inputs:
+      local-ci-decisions:
+        description: Verified receipt decisions from pull request CI.
+        type: string
+        default: '{}'
       slug:
         type: string
         required: true
@@ -15,17 +19,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: ${{ fromJSON(inputs.local-ci-decisions)['CI / QIT package / check'].substituted != true }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: $/actions/setup-plugin-env
+      - if: ${{ fromJSON(inputs.local-ci-decisions)['CI / QIT package / check'].substituted != true }}
+        uses: $/actions/setup-plugin-env
         with:
           node: true
           node-cache: true
-      - uses: $/actions/plugin-release-tools
+      - if: ${{ fromJSON(inputs.local-ci-decisions)['CI / QIT package / check'].substituted != true }}
+        uses: $/actions/plugin-release-tools
         id: tools
       - name: Check QIT test package
+        id: check
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / QIT package / check'].substituted != true }}
         env:
           TOOLS: ${{ steps.tools.outputs.directory }}
           PLUGIN_SLUG: ${{ inputs.slug }}
         run: bash "$TOOLS/qit-prepare.sh" check
+
+      - name: Report local CI
+        if: ${{ always() && fromJSON(inputs.local-ci-decisions)['CI / QIT package / check'] != null }}
+        continue-on-error: true
+        uses: $/actions/local-ci-receipts
+        with:
+          decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)['CI / QIT package / check']) }}
+          ci-outcomes: ${{ steps.check.outcome }}

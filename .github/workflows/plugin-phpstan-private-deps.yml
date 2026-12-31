@@ -16,6 +16,10 @@ name: PHPStan
 on:
   workflow_call:
     inputs:
+      local-ci-decisions:
+        description: Verified receipt decisions from pull request CI.
+        type: string
+        default: '{}'
       private-dependencies-cache-key:
         description: The deps job's cache-key output. Empty when it was skipped (fork pull requests), so the private stubs aren't available.
         type: string
@@ -33,6 +37,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up PHP and the Composer cache
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / PHPStan / phpstan'].substituted != true }}
         uses: $/actions/setup-plugin-env
         with:
           php-version: '8.4'
@@ -59,7 +64,7 @@ jobs:
           exit 1
       # Plugins without tools/php-stubs have no integration stubs to install.
       - name: Install integration stubs
-        if: hashFiles('tools/php-stubs/composer.json') != ''
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / PHPStan / phpstan'].substituted != true && hashFiles('tools/php-stubs/composer.json') != '' }}
         env:
           STUBS_ZIP: ${{ runner.temp }}/private-dependencies/woocommerce/all-plugins/releases/latest/php-stubs.zip
           # Outside the cached directory: the private stubs must never reach the Composer cache, which
@@ -72,8 +77,23 @@ jobs:
             unzip -q "$STUBS_ZIP" -d tools/php-stubs/package < /dev/null
           fi
           composer install --prefer-dist --no-plugins --no-scripts --no-progress --no-interaction --working-dir=tools/php-stubs
-      - run: composer install --prefer-dist --no-progress --no-interaction
+      - if: ${{ fromJSON(inputs.local-ci-decisions)['CI / PHPStan / phpstan'].substituted != true }}
+        run: composer install --prefer-dist --no-progress --no-interaction
       - name: Check stub pins against the declared minimums
-        if: hashFiles('tools/php-stubs/vendor/woocommerce/php-stubs/check-pins.php') != ''
+        id: pins
+        if: ${{ fromJSON(inputs.local-ci-decisions)['CI / PHPStan / phpstan'].substituted != true && hashFiles('tools/php-stubs/vendor/woocommerce/php-stubs/check-pins.php') != '' }}
         run: php tools/php-stubs/vendor/woocommerce/php-stubs/check-pins.php
-      - run: composer phpstan
+      - if: ${{ fromJSON(inputs.local-ci-decisions)['CI / PHPStan / phpstan'].substituted != true }}
+        id: analysis
+        run: composer phpstan
+
+      - name: Report local CI
+        if: ${{ always() && fromJSON(inputs.local-ci-decisions)['CI / PHPStan / phpstan'] != null }}
+        continue-on-error: true
+        uses: $/actions/local-ci-receipts
+        with:
+          decision: ${{ toJSON(fromJSON(inputs.local-ci-decisions)['CI / PHPStan / phpstan']) }}
+          ci-outcomes: >-
+            ${{ format('{0},{1}',
+              steps.pins.outcome == 'skipped' && hashFiles('tools/php-stubs/vendor/woocommerce/php-stubs/check-pins.php') == '' && 'not-applicable' || steps.pins.outcome,
+              steps.analysis.outcome) }}

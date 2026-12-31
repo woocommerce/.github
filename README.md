@@ -35,6 +35,8 @@ Plugin repositories keep the event triggers, required checks, and repository set
 
 `Required checks`, `Check changelog`, and `Validate @version Tag` are the plugin branch protection contexts. Keep their names stable. The aggregate PR check expects each applicable job to succeed and fails on drafts.
 
+To send the final required verdict to Slack, call `plugin-pr-notify.yml` in a job that needs the `Required checks` job. Keep `if: ${{ always() }}` on `Required checks` so that it reports a failure when CI fails. Give the notification job `if: ${{ !cancelled() }}` so it also runs after a failed verdict, and pass the required job's `.result` as `result`. Move both the channel and webhook from the PR CI job to the notification job. If both jobs have these settings, they can send two messages on every eligible run. When only version validation fails, those messages report opposite verdicts. The shared notification workflow skips drafts, forks, cancelled runs and Dependabot.
+
 ### Local CI receipts
 
 Both shared PR workflows support `gh local-ci` on same-repository pull requests. Before opting in, verify that a separate workflow runs the plugin's full CI suite without receipts on every push to the base branch or as a required merge-queue check. Run spelling, PHP and JavaScript checks, PHPStan, workflow lint, PHPUnit, integration tests, the package build, Plugin Check, and E2E as applicable to the plugin. A base-branch run tests the commit that landed. A merge-queue run tests the candidate before it lands.
@@ -53,9 +55,15 @@ Set `LOCAL_CI_RECEIPTS_DISABLED=1` on the plugin repository to stop substitution
 
 Set a rule's `sampleRate` to an integer from 0 to 100. Actions reruns that percentage of jobs with passing receipts and compares the results. The sample bucket is deterministic and predictable from the PR head and job name. Use it to measure whether local and Actions results agree.
 
-Markdown-only JavaScript jobs can use a receipt. A job that runs frontend unit tests can use a receipt only when `package.json` sets `config.wooLocalCi.jsCoverage` to `false`. Use `false` for suites that produce no coverage report. Other frontend test jobs run in Actions and can upload the report. Set `config.wooLocalCi.jsCoverage` to `true` to require a usable `coverage/clover.xml` after successful frontend unit tests. PHPStan runs in Actions for the private-dependencies workflow and for stubs from a custom Composer repository.
+Markdown-only JavaScript jobs can use a receipt. A job that runs frontend unit tests can use a receipt only when `package.json` sets `config.wooLocalCi.jsCoverage` to `false`. Use `false` for suites that produce no coverage report. Other frontend test jobs run in Actions and can upload the report. Set `config.wooLocalCi.jsCoverage` to `true` to require a usable `coverage/clover.xml` after successful frontend unit tests. Both PR workflows can accept PHPStan receipts for plugins with public stubs or no stub manifest. Broker-backed stubs and custom Composer repositories still require Actions.
 
-To enable Slack notifications, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` from the plugin caller. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.
+The `qit-package` rule covers `CI / QIT package / check`. It validates package contents, test discovery and reports. The live QIT run, Plugin Check, E2E and publishing still use the artifacts built in Actions.
+
+A `phpunit` rule must name an entry in `docker.images` that specifies an image to pull or a build context for the selected PHP runtime. The CLI selects the image. Actions checks the configuration hash and Docker mode, but v1 receipt metadata does not identify the image that actually ran.
+
+The workflow resolves the PHPUnit matrix in Actions and matches each receipt against the full `CI / PHP / <label>` name, including versions, environment and script. `latest` in a label means the version at the time of the local run, so an old receipt can stand in for a newer release. Only ordinary pull request unit legs using the standard installer without coverage or plugin overrides can substitute. Version overrides, custom provisioning, integration suites and coverage reports still run in Actions. Sampled jobs run the full suite for that leg, including the repository hook.
+
+For PR CI verdicts, set `with.slack-channel` and forward `secrets.SLACK_WEBHOOK_URL` on the job that calls `plugin-pr-notify.yml`. For other workflows that support Slack notifications, set them on the corresponding caller job. Leaving the channel blank disables delivery, including translation failure alerts. For a Slack app incoming webhook, supply a webhook URL already bound to the same channel. Legacy webhooks can use the channel supplied by the caller.
 
 Set capabilities, versions, packaging options, and release product IDs in `package.json` under `config.woo`. The [configuration action](actions/read-plugin-config/action.yml) validates those settings with the WooCommerce reader and schema from one reviewed commit. The reader runs with Bash and jq before plugin dependency installation. Repository-specific setup belongs in the documented `bin/hooks/` scripts and package commands. These run in the checkout that supplies the candidate code.
 
@@ -90,7 +98,7 @@ Use `plugin-trunk-ci-private-deps.yml` for plugins with private CI dependencies.
 
 Other refs can restore the default branch's cache until cleanup. Keep fork PR workflows disabled in private repositories. In public repositories, the broker requires approval for all external contributors' fork PR workflows. Follow the [public consumer requirements](https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md#public-consumers) before granting access.
 
-The `deps-cleanup` job deletes the current run's cache after its consumers finish. It also deletes caches that completed trunk run attempts left behind. Use **Re-run all jobs** when retrying a broker run.
+The `deps-cleanup` job deletes the current run's cache after its consumers finish. It also deletes caches left behind by other trunk runs once those runs have finished or been deleted. Use **Re-run all jobs** when retrying a broker run.
 
 Wire the caller without path filters or branch-wide concurrency so each push gets its own run. Verify the first run on the default branch. Forward the Slack channel and webhook if the team wants failure notifications.
 

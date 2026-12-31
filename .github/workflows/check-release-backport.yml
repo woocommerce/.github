@@ -1,5 +1,7 @@
-# Checks that a PR into release/X.Y.Z holds only changes that already landed on trunk. Require it with an
-# organization ruleset, not by its check name: see "Backports to release branches" in the README.
+# Checks a PR into release/X.Y, the branch that every X.Y.Z is released from. A backport may hold only changes
+# that already landed on trunk, exactly as they landed. A preparation PR (prepare/X.Y.Z-<base>) may hold only
+# the version, the changelog and what they replace. Require this with an organization ruleset, not by its
+# check name: see "Backports to release branches" in the README.
 name: Release backport check
 
 on:
@@ -12,7 +14,7 @@ permissions:
 
 jobs:
   check:
-    name: Backport matches trunk
+    name: Release branch PR
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -23,7 +25,7 @@ jobs:
           fetch-depth: 0
 
       # Everything is in this file, so the commit pinned in the ruleset covers all of it.
-      - name: Replay the trunk commits on the release branch
+      - name: Compare the PR with trunk
         shell: python
         run: |
           import json
@@ -42,7 +44,7 @@ jobs:
               # Git's messages can hold file names from the pull request, so only fail() may print them.
               run = subprocess.run(["git", *args], input=data, capture_output=True, env={**os.environ, **(env or {})})
               if run.returncode not in allowed:
-                  fail(f"git {args[0]} failed, so this backport can't be checked. {run.stderr.decode(errors='replace')}")
+                  fail(f"git {args[0]} failed, so this pull request can't be checked. {run.stderr.decode(errors='replace')}")
               return run
 
           def text(*args, **options):
@@ -75,16 +77,121 @@ jobs:
           with open(os.environ["GITHUB_EVENT_PATH"]) as event:
               pr = json.load(event)["pull_request"]
           release, head = pr["base"]["ref"], pr["head"]["sha"]
-          matched = re.fullmatch(r"release/([0-9]+\.[0-9]+\.[0-9]+)", release)
+          matched = re.fullmatch(r"release/([0-9]+\.[0-9]+)", release)
           if not matched or not re.fullmatch(r"[0-9a-f]{40}", head):
-              fail("This check is for pull requests into a release/X.Y.Z branch.")
-          version = matched[1]
+              fail("This check is for pull requests into a release/X.Y branch.")
+          line = matched[1]
 
           git("fetch", "--quiet", "--no-tags", "origin", "+refs/heads/trunk:refs/check/trunk",
-              f"+refs/heads/{release}:refs/check/release", f"+refs/pull/{pr['number']}/head:refs/check/head")
+              f"+refs/heads/{release}:refs/check/release", f"+refs/pull/{pr['number']}/head:refs/check/head",
+              f"+refs/tags/{line}.*:refs/check/tags/{line}.*")
           trunk, base = text("rev-parse", "refs/check/trunk"), text("rev-parse", "refs/check/release")
           if text("rev-parse", "refs/check/head") != head:
               fail("The pull request changed since this run started. Its latest commit has its own run.")
+
+          def lines(tree, path):
+              return (blobs(tree, path) or [b""])[0].split(b"\n")
+
+          def notes(tree):
+              """The files in changelog/ that a preparation compiles."""
+              listed = git("ls-tree", "-z", "--name-only", tree, "--", "changelog/").stdout.split(b"\0")[:-1]
+              return [path for path in map(os.fsdecode, listed) if not path.startswith("changelog/.")]
+
+          def entry(tree, path):
+              """The changelog line that a change file becomes, or None if it has no text for users."""
+              headers, _, body = blobs(tree, path)[0].decode(errors="replace").strip().partition("\n\n")
+              body, kind = body.strip(), re.search(r"^Type:[ \t]*(\S+)[ \t]*$", headers, re.M)
+              config = json.loads((blobs(tree, "composer.json") or [b"{}"])[0])
+              label = config.get("extra", {}).get("changelogger", {}).get("types", {}).get(kind[1]) if kind else None
+              if not label or "\n" in body or not all(re.match(r"[\w-]+:|\s", line) for line in headers.split("\n")):
+                  fail(f"Can't tell which changelog line {path} becomes.")
+              return f"* {label} - {body}".encode() if body else None
+
+          def package_version(tree):
+              return json.loads((blobs(tree, "package.json") or [b"{}"])[0]).get("version")
+
+          def split(content, version):
+              """Splits a changelog's lines into the version's entries, if it comes first, and all the other lines."""
+              start = next((n for n, line in enumerate(content) if line.startswith(b"= ")), len(content))
+              if not re.match(rb"= %s - \d{4}-\d\d-\d\d =$" % re.escape(version.encode()), b"".join(content[start:start + 1])):
+                  return None, content
+              end = content.index(b"", start) if b"" in content[start:] else len(content)
+              return content[start + 1:end], content[:start] + content[end + 1:]
+
+          def check_preparation(version):
+              """Fails unless the pull request does to the release branch what plugin-release-start-central.yml does."""
+              def number(name):
+                  return [int(part) for part in name.split(".")]
+
+              if text("show", "-s", "--format=%P", head) != base:
+                  fail(f"A preparation is one commit on the tip of {release}, which is {base}. Prepare {version} again.")
+              tags = text("for-each-ref", "--format=%(refname:lstrip=3)", "refs/check/tags").split()
+              last = max((tag for tag in tags if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag)), key=number, default=None)
+              old, compiled = package_version(base), notes(base)
+              if not version.startswith(f"{line}.") or last and number(version) <= number(last):
+                  fail(f"{version} can't be the next release of {line}, after {last}.")
+              if old not in (version, last or version):
+                  fail(f"{release} is at {old}, which was not released. Prepare {old} again instead.")
+              if package_version(head) != version:
+                  fail(f"package.json isn't at {version}.")
+
+              if notes(head):
+                  fail(f"These change files were not compiled: {names(notes(head))}.")
+              left = text("grep", "-lF", "x.x.x", head, "--", *(f"*.{kind}" for kind in REPLACED), ":!package.json",
+                          ":!readme.txt", ":!changelog.txt", ":!tests", allowed=(0, 1))
+              if left:
+                  fail(f"x.x.x was not replaced in: {names([path.partition(':')[2] for path in left.splitlines()])}.")
+
+              # Every change file has its line under the version, and nothing else was added there. changelogger
+              # lists equal texts once, whatever their type.
+              before, others = split(lines(base, "changelog.txt"), version)
+              after, kept = split(lines(head, "changelog.txt"), version)
+              wanted = {*(before or []), *filter(None, (entry(base, path) for path in compiled))}
+              texts = [{line.partition(b" - ")[2] for line in entries} for entries in (wanted, after or [])]
+              if after is None or not wanted.issuperset(after) or texts[0] != texts[1]:
+                  fail(f"changelog.txt has to start with {version}, and list exactly its change files there.")
+              if b"\n".join(kept).rstrip(b"\n") != b"\n".join(others).rstrip(b"\n"):
+                  fail(f"changelog.txt changes outside {version}.")
+              if split(lines(head, "readme.txt"), version)[0] not in (None, after):
+                  fail(f"readme.txt doesn't list the same changes as changelog.txt for {version}.")
+
+              different = []
+              for status, _, _, path in changes(base, head):
+                  if path == "changelog.txt" and status == "M" or path in compiled and status == "D":
+                      continue
+                  was, now = lines(base, path), lines(head, path)
+                  if path == "readme.txt":
+                      was, now = split(was, version)[1], split(now, version)[1]
+                  if replaced(path):
+                      was = [line.replace(b"x.x.x", version.encode()) for line in was]
+                  if status != "M" or len(was) != len(now) or not all(map(bumped(old, version), was, now)):
+                      different.append(path)
+              if different:
+                  fail(f"These changes aren't part of preparing {version}: {names(different)}.")
+              print(f"This pull request only prepares {version}.")
+
+          # What update_version.sh replaces x.x.x in.
+          REPLACED = ("php", "js", "json", "txt", "css", "scss")
+
+          def replaced(path):
+              return (path.endswith(tuple(f".{kind}" for kind in REPLACED)) and not path.startswith("tests/")
+                      and path not in ("package.json", "readme.txt", "changelog.txt"))
+
+          def bumped(old, version):
+              """A test for whether a line only got the new version, or another "tested up to" version."""
+              tested = re.compile(rb"([ *]*(?:WC t|T)ested up to: *)[0-9.]+(.*)")
+              def same(was, now):
+                  either = b"(?:%s|%s)" % (re.escape(old.encode()), re.escape(version.encode()))
+                  return (was == now or re.fullmatch(either.join(map(re.escape, was.split(old.encode()))), now)
+                          or tested.fullmatch(was) and tested.fullmatch(now) and tested.sub(rb"\1\2", was) == tested.sub(rb"\1\2", now))
+              return same
+
+          # Central prepares every release from its own branch in this repository, and checks that its app opened
+          # the pull request. The name gets nobody a looser check.
+          preparation = re.fullmatch(r"prepare/([0-9]+\.[0-9]+\.[0-9]+)-[0-9a-f]{12}", pr["head"]["ref"])
+          if preparation and (pr["head"]["repo"] or {}).get("full_name") == pr["base"]["repo"]["full_name"]:
+              check_preparation(preparation[1])
+              raise SystemExit(0)
 
           commits = text("rev-list", "--reverse", "--topo-order", head, f"^{base}").split()
           if commits != text("rev-list", "--reverse", "--topo-order", head, f"^{base}", f"^{trunk}").split():
@@ -108,82 +215,26 @@ jobs:
           if picks != [commit for commit in landed if commit in picks]:
               fail("Cherry-pick the commits in the order they landed on trunk.")
 
-          def section(lines):
-              """The slice of a changelog that holds the version's entries, or None."""
-              starts = [n for n, line in enumerate(lines) if line.startswith(f"= {version} - ".encode())]
-              if not starts:
-                  return None
-              ends = [n for n, line in enumerate(lines) if n > starts[0] and line.startswith(b"=")]
-              return slice(starts[0] + 1, ends[0] if ends else len(lines))
-
-          def entry(tree, path, content):
-              """The changelog line that a change file becomes, or None if it has no text for users."""
-              headers, _, body = content.decode(errors="replace").strip().partition("\n\n")
-              body, kind = body.strip(), re.search(r"^Type:[ \t]*(\S+)[ \t]*$", headers, re.M)
-              config = json.loads((blobs(tree, "composer.json") or [b"{}"])[0])
-              label = config.get("extra", {}).get("changelogger", {}).get("types", {}).get(kind[1]) if kind else None
-              if not label or "\n" in body or not all(re.match(r"[\w-]+:|\s", line) for line in headers.split("\n")):
-                  fail(f"Can't tell which changelog line {path} becomes. Ask the release lead to decide.")
-              return f"* {label} - {body}".encode() if body else None
-
           person = {f"GIT_{role}_{field}": value for role in ("AUTHOR", "COMMITTER")
                     for field, value in (("NAME", "check"), ("EMAIL", "check@localhost"))}
-          current = base
+          current, removed = base, []
           for pick in picks:
               tree = merge(f"{pick}^1", current, pick,
-                           f"{pick} doesn't apply cleanly to {release}, so this can't be checked as the same change. Backport what it builds on first, or ask the release lead to decide.")
-              for status, _, _, path in changes(f"{pick}^1", pick):
-                  # Start release deletes the change files it compiled, so replaying their removal changes nothing.
-                  if status == "D" and path.startswith("changelog/") and not blobs(current, path):
-                      lines = (blobs(current, "changelog.txt") or [b""])[0].split(b"\n")
-                      if section(lines) and entry(f"{pick}^1", path, blobs(f"{pick}^1", path)[0]) in lines[section(lines)]:
-                          fail(f"{pick} removes {path}, but its line is already in {version}'s changelog. Ask the release lead to decide.")
+                           f"{pick} doesn't apply cleanly to {release}, so this can't be checked as the same change. Backport what it builds on first, or leave it for the next minor release.")
+              removed += [entry(f"{pick}^1", path) for path in notes(f"{pick}^1") if not blobs(pick, path) and not blobs(current, path)]
               current = text("commit-tree", tree, "-p", current, "-m", pick, env=person)
           replayed = text("rev-parse", f"{current}^{{tree}}")
 
-          # Start release prepared the rest of the branch: x.x.x became the version (update_version.sh), and
-          # changelog/ was compiled. The backport has to do the same for what it adds.
-          placeholders, notes = {}, []
-          for status, mode, blob, path in changes(base, replayed):
-              content = git("cat-file", "blob", blob).stdout if status != "D" and mode.startswith("100") else b""
-              if (b"x.x.x" in content and re.search(r"\.(php|js|json|txt|css|scss)$", path)
-                      and path not in ("package.json", "readme.txt", "changelog.txt") and not path.startswith("tests/")):
-                  content = content.replace(b"x.x.x", version.encode())
-                  new = text("hash-object", "-w", "--stdin", data=content)
-                  placeholders[path] = f"{mode} {new}\t{path}\0"
-              if path.startswith("changelog/") and not path.startswith("changelog/."):
-                  if status != "A":
-                      fail(f"{path} is already on {release} and these commits change it. Ask the release lead to decide.")
-                  notes.append(entry(replayed, path, content))
-          notes = list(dict.fromkeys(filter(None, notes)))
+          # A revert on trunk often just removes the change file. Here its line can be in the changelog already.
+          listed = [note for note in removed if note and note in lines(base, "changelog.txt")]
+          if listed and not set(notes(replayed)) - set(notes(base)):
+              fail(f"{release} already lists what this takes back: {listed[0].decode()} "
+                   "Land a change file on trunk that says so, and cherry-pick that commit too.")
 
-          index = {"GIT_INDEX_FILE": os.path.join(os.environ["RUNNER_TEMP"], "backport-index")}
-          git("read-tree", replayed, env=index)
-          git("update-index", "-z", "--index-info", data=os.fsencode("".join(placeholders.values())), env=index)
-          expected = text("write-tree", env=index)
+          # Its change file and x.x.x stay as they are on trunk. The next preparation turns them into the changelog
+          # and the version.
           actual = merge(None, base, head, f"This pull request conflicts with {release}.")
-
-          # A new line can go anywhere in the version's section. As in Start release, equal entries share one line.
-          different = {path: status for status, _, _, path in changes(expected, actual)}
-          for path in ("changelog.txt", "readme.txt") if notes else ():
-              wanted, found = ((blobs(tree, path) or [b""])[0].split(b"\n") for tree in (expected, actual))
-              if not section(wanted):
-                  if path == "changelog.txt":
-                      fail(f"changelog.txt has no section for {version}.")
-                  continue
-              for note in notes:
-                  if note in wanted[section(wanted)]:
-                      continue
-                  entries = section(found)
-                  if not entries or note not in found[entries]:
-                      fail(f"Add this line to {version}'s section of {path}: {note.decode()}")
-                  del found[found.index(note, entries.start)]
-              if found == wanted and different.get(path) == "M":
-                  del different[path]
-
-          unreplaced = [path for path in different if path in placeholders and b"x.x.x" in b"".join(blobs(actual, path))]
-          if unreplaced:
-              fail(f"Replace x.x.x with {version} in: {names(unreplaced)}.")
+          different = [path for _, _, _, path in changes(replayed, actual)]
           if different:
               fail(f"These files don't match what the trunk commits change: {names(different)}. "
                    "Undo anything extra and restore anything missing. If an extra change belongs in the release, land it on trunk first.")

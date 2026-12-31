@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that someone with write access approves commit $2 of pull request $1, and that nobody with write
-# access requests changes. With $3, a time such as 2026-01-31T12:00:00Z, only earlier approvals count.
+# access requests changes. With $3, a time such as 2026-01-31T12:00:00Z, they also have to approve it by then.
 # Central checks more about who approved before it deploys.
 # Needs GH_TOKEN (pull requests read) and GITHUB_REPOSITORY.
 set -euo pipefail
@@ -16,8 +16,8 @@ decisions=$(jq -rs --arg sha "$sha" --arg before "$before" '
     [.[][] | select(.user != null) | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")] |
     sort_by(.id) | group_by(.user.id) |
     (.[] | last | select(.state == "CHANGES_REQUESTED") | "changes \(.user.type) \(.user.id) \(.user.login)"),
-    (.[] | select(last.state == "APPROVED") | map(select(.state == "APPROVED" and .submitted_at < $before)) | last |
-        select(. != null and .commit_id == $sha) | "approved \(.user.type) \(.user.id) \(.user.login)")
+    (.[] | select(last.state == "APPROVED") | map(select((.submitted_at // "9999") < $before)) | last |
+        select(.state == "APPROVED" and .commit_id == $sha) | "approved \(.user.type) \(.user.id) \(.user.login)")
 ' <<< "$reviews")
 
 # Anyone can review a public repository's PR, so only people with write access count. The answer must be

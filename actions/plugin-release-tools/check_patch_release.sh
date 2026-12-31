@@ -41,7 +41,7 @@ pulls=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=closed&base=$lin
     fail "Could not list the pull requests into $line."
 pr=$(jq -s --arg repo "$GITHUB_REPOSITORY" --arg line "$line" --arg version "$version" '
     [.[][] | select(.merged_at != null and .base.ref == $line and .head.repo.full_name == $repo) |
-        select(.head.ref | startswith("prepare/\($version)-") and test("-[a-f0-9]{12}$"))] |
+        select(.head.ref | ltrimstr("prepare/\($version)-") | test("^[a-f0-9]{12}$"))] |
     sort_by(.merged_at) | last // {}
 ' <<< "$pulls")
 jq -e --arg commit "$commit" '.merge_commit_sha == $commit and .user.type == "Bot"' <<< "$pr" > /dev/null ||
@@ -49,13 +49,14 @@ jq -e --arg commit "$commit" '.merge_commit_sha == $commit and .user.type == "Bo
 number=$(jq -er .number <<< "$pr")
 head=$(jq -er .head.sha <<< "$pr")
 merged_at=$(jq -er .merged_at <<< "$pr")
+prepared_on=$(jq -er '.head.ref[-12:]' <<< "$pr")
 
 # The approved commit sat directly on the commit that the merge landed on, so nothing else got in.
 landed=$(contents "$commit") || fail "Could not read $commit."
 approved=$(contents "$head") || fail "Could not read $head."
 read -r landed_tree landed_on _ <<< "$landed"
 read -r approved_tree approved_on others <<< "$approved"
-if [[ -z "$landed_on" || "$landed_tree $landed_on" != "$approved_tree $approved_on" || -n "$others" ]]; then
+if [[ "$landed_on" != "$prepared_on"* || "$landed_tree $landed_on" != "$approved_tree $approved_on" || -n "$others" ]]; then
     fail "Pull request #$number landed as $commit, which isn't what was approved at $head: $line changed after it was prepared, or the PR did. $again"
 fi
 

@@ -92,21 +92,24 @@ jobs:
                 branch=release/$line
                 tags=$(git for-each-ref --format='%(refname:strip=2)' "refs/tags/$line.*")
                 last=$(grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' <<< "$tags" | sort -V | tail -n 1)
+                if [[ -z "$last" && "$VERSION" != *.0 ]]; then
+                  fail "There's no $line release to build $VERSION on. A patch is never built on trunk."
+                fi
                 if [[ -n "$last" && $(printf '%s\n' "$last" "$VERSION" | sort -V | tail -n 1) == "$last" ]]; then
                   fail "$last is already tagged. The next release of $line has to be higher."
                 fi
 
-                sha=$(git for-each-ref --format='%(objectname)' "refs/remotes/origin/$branch")
+                # This also lists branches below it, such as release/1.2/fix.
+                branches=$(git for-each-ref --format='%(objectname) %(refname:lstrip=3)' "refs/remotes/origin/$branch")
+                sha=$(awk -v branch="$branch" '$2 == branch {print $1}' <<< "$branches")
                 if [[ -n "$sha" ]]; then
                   ref=refs/heads/$branch
                 elif [[ -n "$last" ]]; then
                   ref=refs/tags/$last
                   sha=$(git rev-parse "$ref^{commit}")
-                elif [[ "$VERSION" == *.0 ]]; then
+                else
                   ref=refs/heads/trunk
                   sha=$GITHUB_SHA
-                else
-                  fail "There's no $branch branch and no $line release to build $VERSION on. A patch is never built on trunk."
                 fi
 
                 again=false
@@ -115,13 +118,13 @@ jobs:
                   restore=true
                 fi
                 if [[ "$ref" != refs/heads/trunk ]]; then
-                  current=$(git show "$sha:package.json" | jq -er '.version | strings')
+                  current=$(git show "$sha:package.json" | jq -er '.version | strings') || fail "Could not read the version in package.json at $sha."
                   if [[ -n "$last" ]] && ! git merge-base --is-ancestor "refs/tags/$last" "$sha"; then
                     fail "$branch doesn't contain the last release, $last."
                   fi
-                  if [[ "$current" == "$VERSION" ]]; then
+                  if [[ "$current" == "$VERSION" && "$restore" != true ]]; then
                     again=true
-                    heading=$(git show "$sha:changelog.txt" | grep -m 1 '^= ')
+                    heading=$(git show "$sha:changelog.txt" | grep -m 1 '^= ') || fail "changelog.txt has no versions at $sha."
                     [[ "$heading" == "= $VERSION - "* ]] || fail "$branch is at $VERSION, but its changelog.txt doesn't start with $VERSION."
                   elif [[ -z "$last" || "$current" != "$last" ]]; then
                     fail "$ref is at version $current, which isn't the last release of $line (${last:-none}). If $current was prepared but not released, prepare $current again."
@@ -136,9 +139,6 @@ jobs:
                   echo "sha=$sha"
                 } >> "$GITHUB_OUTPUT"
                 echo "Building $VERSION on $ref at $sha."
-                if [[ "$restore" == true ]]; then
-                  echo "::warning::$branch is missing. Once central has restored it at $last, backport the fixes into it and prepare $VERSION again."
-                fi
 
             # Preparing a version again doesn't need any: someone may only have to approve what's there.
             # A tag has none left, because they were compiled for its release.
@@ -149,16 +149,23 @@ jobs:
                 RESTORE: ${{ steps.base.outputs.restore }}
               run: |
                 # Ignore dotfiles: changelog/.gitkeep keeps the directory in git.
-                CHANGE_FILES=0
+                files=
+                text=
                 if [[ -d changelog && "$RESTORE" != true ]]; then
-                  CHANGE_FILES=$(find changelog -maxdepth 1 -type f ! -name '.*' | wc -l)
+                  files=$(find changelog -maxdepth 1 -type f ! -name '.*')
+                  # What comes after the headers is for users.
+                  text=$(find changelog -maxdepth 1 -type f ! -name '.*' -exec awk '
+                    FNR == 1 {body = 0} body && NF {print} /^[[:space:]]*$/ {body = 1}' {} +)
                 fi
-                if [[ "$CHANGE_FILES" -eq 0 && "$AGAIN" != true && "$RESTORE" != true ]]; then
-                  echo "::error::No change files under changelog/. Nothing to release."
+                if [[ -z "$text" && "$AGAIN" != true && "$RESTORE" != true ]]; then
+                  echo "::error::No change file under changelog/ has text for users. Nothing to release."
                   exit 1
                 fi
-                echo "found=$((CHANGE_FILES > 0))" >> "$GITHUB_OUTPUT"
-                echo "Found $((CHANGE_FILES)) change file(s) to compile."
+                {
+                  echo "found=$([[ -z "$files" ]] || echo true)"
+                  echo "text=$([[ -z "$text" ]] || echo true)"
+                } >> "$GITHUB_OUTPUT"
+                echo "Change files to compile: ${files:-none}"
 
             - name: Set up PHP
               uses: $/actions/setup-plugin-env
@@ -187,19 +194,21 @@ jobs:
                 bash "$RELEASE_TOOLS/update_version.sh" "${ARGS[@]}"
 
             - name: Install PHP dependencies
+              if: steps.changes.outputs.found
               run: composer install --prefer-dist --no-progress --no-ansi --no-interaction
 
             # Use the PR validator over all the change files that the release will compile.
             - name: Validate all changelog entries
-              if: steps.changes.outputs.found == '1'
+              if: steps.changes.outputs.found
               uses: $/actions/check-changelog
               with:
                 all: 'true'
 
             - name: Compile changelog
-              if: steps.changes.outputs.found == '1'
+              if: steps.changes.outputs.found
               env:
                 AGAIN: ${{ steps.base.outputs.again }}
+                HAS_TEXT: ${{ steps.changes.outputs.text }}
               run: |
                 # Compiles changelog/ into changelog.txt under the release version and
                 # today's date, then deletes the change files it consumed. Deliberately
@@ -207,8 +216,7 @@ jobs:
                 # file instead of stopping the release.
                 if [[ "$AGAIN" != true ]]; then
                   php vendor/bin/changelogger write --use-version="$VERSION" --no-interaction
-                elif [[ -n $(find changelog -maxdepth 1 -type f ! -name '.*' -exec awk '
-                  FNR == 1 {body = 0} body && NF {print} /^[[:space:]]*$/ {body = 1}' {} +) ]]; then
+                elif [[ "$HAS_TEXT" == true ]]; then
                   # Adds to the version's entries, and changes their date to today.
                   php vendor/bin/changelogger write --amend --use-version="$VERSION" --no-interaction
                 else
@@ -221,7 +229,7 @@ jobs:
 
             # WordPress.org reads the changelog from readme.txt (config.woo.release.readmeChangelog).
             - name: Sync readme.txt changelog
-              if: steps.changes.outputs.found == '1' && fromJSON(steps.config.outputs.json).release.readmeChangelog
+              if: steps.changes.outputs.found && fromJSON(steps.config.outputs.json).release.readmeChangelog
               env:
                 RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
               run: |
@@ -279,7 +287,11 @@ jobs:
                   > "$PATCH_DIR/release.json"
 
                 {
-                  echo "Prepared the ${VERSION} release patch on \`${BASE_REF}\` at \`${BASE_SHA}\`. The central release workflow opens the PR."
+                  if [[ "$RESTORE" == true ]]; then
+                    echo "The branch for ${VERSION} is missing. Central checks whether it can restore it from \`${BASE_REF}\` at \`${BASE_SHA}\`. After that, backport the fixes and prepare ${VERSION} again."
+                  else
+                    echo "Prepared the ${VERSION} release patch on \`${BASE_REF}\` at \`${BASE_SHA}\`. The central release workflow opens the PR."
+                  fi
                   echo ""
                   git diff --stat "$BASE_SHA" HEAD | sed 's/^/    /'
                 } >> "$GITHUB_STEP_SUMMARY"

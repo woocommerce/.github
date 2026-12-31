@@ -190,12 +190,15 @@ for (const [label, options, message] of [
 	['a preparation PR that a person opened', {pulls: [{...preparation, user: {type: 'User'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
 	['a preparation PR from a fork', {pulls: [{...preparation, head: {...preparation.head, repo: {full_name: 'fork/example'}}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
 	['a tag on another commit', {tag: later}, /isn't the merge of a 1\.2\.3 preparation PR/],
+	['a branch name that is for another base', {pulls: [{...preparation, head: {...preparation.head, ref: 'prepare/1.2.3-ffffffffffff'}}]}, /isn't what was approved/],
+	['a branch name that is not a preparation\'s', {pulls: [{...preparation, head: {...preparation.head, ref: 'prepare/1.2.3-fix-eeeeeeeeeeee'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
 	['a merge that landed other content', {landed: {tree: {sha: 'other'}}}, /isn't what was approved/],
 	['a merge onto a line that had moved', {landed: {parents: [{sha: later}, {sha: approvedHead}]}}, /isn't what was approved/],
 	['an approved commit that is a merge', {approved: {parents: [{sha: preparedOn}, {sha: later}]}}, /isn't what was approved/],
 	['a merge that nobody approved', {reviews: []}, /needs an approval at/],
 	['an approval after the merge', {reviews: [review(1, 'APPROVED', approvedHead, '2026-12-30T13:00:00Z')]}, /needs an approval at .+ before it was merged/],
 	['an approval of an older commit', {reviews: [review(1, 'APPROVED')]}, /needs an approval at/],
+	['an approval that was withdrawn before the merge', {reviews: [['APPROVED', '10'], ['CHANGES_REQUESTED', '11'], ['APPROVED', '13']].map(([state, hour]) => review(1, state, approvedHead, `2026-12-30T${hour}:00:00Z`))}, /needs an approval at/],
 	['an approval that was dismissed', {reviews: [review(1, 'APPROVED', approvedHead), review(1, 'DISMISSED', approvedHead)]}, /needs an approval at/],
 	['changes requested after the merge', {reviews: [review(1, 'APPROVED', approvedHead), review(2, 'CHANGES_REQUESTED', approvedHead, '2026-12-30T13:00:00Z')]}, /admin requested changes/],
 	['no line and no tag', {tip: ''}, /release\/1\.2 doesn't exist/],
@@ -383,8 +386,10 @@ test('X.Y.0 is built on trunk once, and every patch on its line', t => {
 		assert.equal(git('rev-parse', 'HEAD'), outputs.sha);
 	};
 	git('tag', '1.1.4', trunk);
+	git('update-ref', 'refs/remotes/origin/release/1.2/fix', commitFiles(at('1.2.0')));
 	builds('1.2.0', {again: 'false', ref: 'refs/heads/trunk', restore: 'false', sha: trunk});
 
+	git('update-ref', '-d', 'refs/remotes/origin/release/1.2/fix');
 	const ref = 'refs/heads/release/1.2';
 	let tip = commitFiles(at('1.2.0'));
 	line(tip);
@@ -413,6 +418,8 @@ test('a version is not built on a line that it does not follow', t => {
 		assert.deepEqual(run.outputs, {'': undefined});
 	};
 	refuses('1.2.1', /A patch is never built on trunk/);
+	line(commitFiles(at('1.2.1')));
+	refuses('1.2.1', /no 1\.2 release to build 1\.2\.1 on/);
 
 	const shipped = commitFiles(at('1.2.1'));
 	git('tag', '1.2.1');
@@ -430,44 +437,48 @@ test('a version is not built on a line that it does not follow', t => {
 	git('update-ref', '-d', 'refs/remotes/origin/release/1.2');
 	git('tag', '1.2.5', shipped);
 	refuses('1.2.6', /refs\/tags\/1\.2\.5 is at version 1\.2\.1/);
+	git('tag', '1.2.7', commitFiles(at('1.2.8')));
+	refuses('1.2.8', /refs\/tags\/1\.2\.7 is at version 1\.2\.8/);
+	git('tag', '1.2.9', commitFiles({'package.json': null}));
+	refuses('1.2.10', /Could not read the version/);
 });
 
-test('a line without a release is only prepared again as X.Y.0', t => {
+test('a line that was not prepared can not be prepared again', t => {
 	const {trunk, line, find} = plugin(t);
 	line(trunk);
-	for (const version of ['1.2.0', '1.2.1']) {
-		const run = find(version);
-		assert.equal(run.status, 1);
-		assert.match(run.stdout, /isn't the last release of 1\.2 \(none\)/);
-	}
+	const run = find('1.2.0');
+	assert.equal(run.status, 1);
+	assert.match(run.stdout, /isn't the last release of 1\.2 \(none\)/);
 });
 
-test('only a version that was prepared before can go without change files', t => {
+test('only a version that was prepared before can go without text for users', t => {
 	const {cwd, commitFiles} = plugin(t);
 	const check = (AGAIN, RESTORE = 'false') => runStep(t, start, 'Check for change files', {cwd, env: {AGAIN, RESTORE}});
+	const none = {found: '', text: ''};
 	assert.equal(check('false').status, 1);
-	assert.equal(check('true').outputs.found, '0');
-	assert.equal(check('false', 'true').outputs.found, '0');
-	commitFiles({'changelog/fix': 'Fix'});
-	assert.equal(check('false').outputs.found, '1');
-	assert.equal(check('true').outputs.found, '1');
+	assert.deepEqual(check('true').outputs, none);
+	assert.deepEqual(check('false', 'true').outputs, none);
+	commitFiles({'changelog/quiet': 'Significance: patch\nType: fix\nComment: Not for users.\n'});
+	assert.equal(check('false').status, 1);
+	assert.deepEqual(check('true').outputs, {found: 'true', text: ''});
+	commitFiles({'changelog/fix': 'Significance: patch\nType: fix\n\nFixed a.\n'});
+	assert.deepEqual(check('false').outputs, {found: 'true', text: 'true'});
 });
 
 test('preparing a version again adds to its changelog entries', t => {
 	const {cwd, commitFiles} = plugin(t);
-	const compile = (change, AGAIN) => {
-		commitFiles({'changelog/fix': change});
+	const compile = (AGAIN, HAS_TEXT) => {
+		commitFiles({'changelog/fix': 'Fix'});
 		// Answers for changelogger.
 		mkdirSync(join(cwd, 'vendor/bin'), {recursive: true});
 		writeFileSync(join(cwd, 'vendor/bin/changelogger'), '<?php echo implode( " ", array_slice( $argv, 1 ) ), "\\n";');
-		const run = runStep(t, start, 'Compile changelog', {cwd, env: {AGAIN, VERSION: '1.2.3'}});
+		const run = runStep(t, start, 'Compile changelog', {cwd, env: {AGAIN, HAS_TEXT, VERSION: '1.2.3'}});
 		assert.equal(run.status, 0, run.stderr);
 		return run.stdout.split('\n')[0];
 	};
-	const change = 'Significance: patch\nType: fix\n\nFixed a.\n';
-	assert.equal(compile(change, 'false'), 'write --use-version=1.2.3 --no-interaction');
-	assert.equal(compile(change, 'true'), 'write --amend --use-version=1.2.3 --no-interaction');
-	compile('Significance: patch\nType: fix\nComment: Not for users.\n', 'true');
+	assert.equal(compile('false', 'true'), 'write --use-version=1.2.3 --no-interaction');
+	assert.equal(compile('true', 'true'), 'write --amend --use-version=1.2.3 --no-interaction');
+	compile('true', '');
 	assert.deepEqual(readdirSync(join(cwd, 'changelog')), ['.gitkeep']);
 });
 

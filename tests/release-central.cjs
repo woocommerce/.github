@@ -488,8 +488,8 @@ test('preparing a version again adds to its changelog entries', t => {
 test('readme.txt gets the version\'s current entries once', t => {
 	const {cwd, commitFiles} = plugin(t);
 	const old = '= 1.2.2 - 2026-12-01 =\n* Fix - Old.\n';
-	const sync = (readme, entries) => {
-		commitFiles({'readme.txt': `== Changelog ==\n\n${readme}${old}`, 'changelog.txt': `= 1.2.3 - 2026-12-30 =\n${entries}\n${old}`});
+	const sync = (readme, entries, older = old) => {
+		commitFiles({'readme.txt': `== Changelog ==\n\n${readme}${older}`, 'changelog.txt': `= 1.2.3 - 2026-12-30 =\n${entries}\n${old}`});
 		const run = runStep(t, start, 'Sync readme.txt changelog', {cwd, env: {VERSION: '1.2.3'}});
 		assert.equal(run.status, 0, run.stderr);
 		return readFileSync(join(cwd, 'readme.txt'), 'utf8');
@@ -498,6 +498,8 @@ test('readme.txt gets the version\'s current entries once', t => {
 	const expected = `== Changelog ==\n\n= 1.2.3 - 2026-12-30 =\n${both}\n${old}`;
 	assert.equal(sync('', both), expected);
 	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n\n', both), expected);
+	// Nothing follows a plugin's first version.
+	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n', both, ''), `== Changelog ==\n\n= 1.2.3 - 2026-12-30 =\n${both}`);
 	// Without a blank line, the next version's heading ends them.
 	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n', both), expected);
 });

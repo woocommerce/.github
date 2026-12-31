@@ -36,8 +36,8 @@ if [[ -z $ENTRY ]]; then
 fi
 
 # Passed through the environment because awk -v would expand backslashes in the entries.
-# A blank line has to end them, also when readme.txt had none below the section's heading.
-ENTRY="$ENTRY" awk 'added && !/^$/ {print ""} {added=0; print} /^== Changelog ==/ && !done {print ""; print ENVIRON["ENTRY"]; done=added=1}' readme.txt > readme.txt.tmp
+# One blank line separates them from what follows, if anything does, whether or not one was there.
+ENTRY="$ENTRY" awk 'first && /^$/ {first=0; next} gap {print ""} {first=gap=0; print} /^== Changelog ==/ && !done {print ""; print ENVIRON["ENTRY"]; done=first=gap=1}' readme.txt > readme.txt.tmp
 mv readme.txt.tmp readme.txt
 
 echo "Added ${VERSION} to the readme.txt changelog."

@@ -10,7 +10,7 @@ name: Publish release (central deploy)
 # release pull request and closes the milestone. The caller keeps the workflow_dispatch input, runs
 # from trunk and holds the concurrency group. It forwards no secrets; don't use `secrets: inherit`.
 # Its jobs repeat plugin-release.yml's up to the GitHub release: until that workflow is removed,
-# apply changes to both, except the private plugins.
+# apply changes to both. A failed run can't be rerun: central accepts only a run's first attempt.
 #
 # E2E gets its private plugins (config.woo.e2e.privatePlugins) from the private dependencies broker,
 # which needs them in the plugin's .github/a8c-apps.json, and the caller's job needs `id-token: write`
@@ -52,6 +52,7 @@ jobs:
           commit: ${{ steps.candidate.outputs.commit }}
           pull-request: ${{ steps.candidate.outputs.pull-request }}
           config: ${{ steps.config.outputs.json }}
+          private-e2e-plugins: ${{ steps.e2e-config.outputs.private-plugins }}
 
         permissions:
           actions: read
@@ -67,6 +68,10 @@ jobs:
                 GH_TOKEN: ${{ github.token }}
                 RELEASE_BRANCH: ${{ inputs.branch }}
               run: |
+                if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+                  echo "::error::Central refuses a build that was rerun. Press Build and tag again in Releases V2."
+                  exit 1
+                fi
                 if [[ "$GITHUB_REF" != refs/heads/trunk || ! "$RELEASE_BRANCH" =~ ^release/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
                   echo "::error::Run this workflow from trunk with a release/X.Y.Z branch."
                   exit 1
@@ -102,15 +107,6 @@ jobs:
                   ' > /dev/null ||
                   { echo "::error::No reviewer's latest review approves the release PR at $sha."; exit 1; }
 
-                # Called, this job is named "<caller job> / Check versions".
-                for (( attempt=1; attempt<GITHUB_RUN_ATTEMPT; attempt++ )); do
-                  original=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$attempt/jobs?per_page=100" \
-                    --jq '.jobs[] | select(.name | endswith(" / Check versions")) | .conclusion')
-                  if [[ "$original" == success ]]; then
-                    echo "::error::Re-run failed jobs from the attempt that pinned the release commit and ZIP."
-                    exit 1
-                  fi
-                done
                 {
                   echo "commit=$sha"
                   echo "pull-request=$pr_number"
@@ -149,6 +145,16 @@ jobs:
                 CONFIG_READER: ${{ steps.config.outputs.reader }}
               run: bash "$RELEASE_TOOLS/check_versions.sh"
 
+            - name: Read release candidate E2E dependencies
+              id: e2e-config
+              if: ${{ fromJSON(steps.config.outputs.json).capabilities.e2e }}
+              working-directory: release-candidate
+              env:
+                CONFIG_READER: ${{ steps.config.outputs.reader }}
+              run: |
+                config=$(bash "$CONFIG_READER")
+                jq -r '"private-plugins=\(.e2e.privatePlugins)"' <<< "$config" >> "$GITHUB_OUTPUT"
+
     php-lint:
         name: PHP
         needs: check-versions
@@ -183,18 +189,25 @@ jobs:
           # PR head.
           artifact-name: release-candidate-${{ needs.check-versions.outputs.commit }}-${{ github.run_attempt }}
 
-    # E2E's private plugins, from the broker.
+    # E2E's private plugins, from the broker. Waits for the build, so they can't reach the release ZIP.
     deps:
-        if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.e2e && fromJSON(needs.check-versions.outputs.config).e2e.privatePlugins }}
         name: Private dependencies
-        needs: check-versions
+        needs: [check-versions, build_project]
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            needs.check-versions.outputs.private-e2e-plugins == 'true' }}
         permissions:
           id-token: write
-        uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@7ef9b5e99a46f96784f3635906333ab501100924 # trunk
+        uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@1ac1d296d3f6dd3611bf950d8f6c392c6dd1208d # v1.0.1
 
-    # Runs whether deps ran or was skipped (no private plugins needed), but not when it failed.
     e2e-tests:
-        if: ${{ !cancelled() && needs.check-versions.result == 'success' && needs.build_project.result == 'success' && (needs.deps.result == 'success' || needs.deps.result == 'skipped') && fromJSON(needs.check-versions.outputs.config).capabilities.e2e }}
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            fromJSON(needs.check-versions.outputs.config).capabilities.e2e &&
+            (needs.deps.result == 'success' ||
+              (needs.deps.result == 'skipped' && needs.check-versions.outputs.private-e2e-plugins != 'true')) }}
         name: E2E tests
         needs: [check-versions, build_project, deps]
         permissions:
@@ -208,6 +221,23 @@ jobs:
           checkout-ref: ${{ needs.check-versions.outputs.commit }}
           trusted-plugins: true
           private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+          require-current-attempt-cache: true
+
+    # Release runs from trunk, so other branches could restore the cache until it is deleted.
+    # Central needs a successful run, so a failed cleanup shows as an error annotation instead.
+    deps-cleanup:
+        name: Delete private dependencies
+        needs: [deps, e2e-tests]
+        if: ${{ always() && needs.deps.result != 'skipped' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        continue-on-error: true
+        permissions:
+          actions: write
+        steps:
+          - uses: $/actions/clean-private-dependencies
+            with:
+              cache-key: ${{ needs.deps.outputs.cache-key }}
 
     check-release-archive:
         if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.pluginCheck }}
@@ -224,8 +254,11 @@ jobs:
           sha256: ${{ needs.build_project.outputs.sha256 }}
 
     release:
-        # Every check the plugin has must pass; checks it does not have are skipped.
-        if: ${{ !failure() && !cancelled() && needs.build_project.result == 'success' }}
+        # When E2E is enabled, a skipped E2E job cannot satisfy the release gate.
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            (!fromJSON(needs.check-versions.outputs.config).capabilities.e2e || needs.e2e-tests.result == 'success') }}
         # The name records the released commit and SHA-256. This job runs no plugin code, so the
         # central workflow relies on it to tie the release asset to the approved commit.
         name: Release (${{ needs.check-versions.outputs.commit }} ${{ needs.build_project.outputs.sha256 }})
@@ -259,6 +292,11 @@ jobs:
               env:
                 CANDIDATE_ID: ${{ needs.build_project.outputs.artifact-id }}
               run: |
+                # Re-run failed jobs skips Check versions. Central would refuse the release this makes.
+                if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+                  echo "::error::Central refuses a build that was rerun. Press Build and tag again in Releases V2."
+                  exit 1
+                fi
                 if [[ ! "$CANDIDATE_ID" =~ ^[1-9][0-9]*$ ]]; then
                   echo "A single release candidate artifact ID is required." >&2
                   exit 1
@@ -305,35 +343,3 @@ jobs:
             - name: Hand over to the central release workflow
               run: |
                 echo "Released \`${RELEASE_ARCHIVE}\` for ${RELEASE_VERSION} (SHA-256 \`${CANDIDATE_SHA256}\`). The central release workflow deploys it, merges the release PR and closes the milestone." >> "$GITHUB_STEP_SUMMARY"
-
-    # Deletes this run's private dependencies cache once E2E is done, whatever happened to it, and any
-    # that earlier runs left behind. Release runs are on trunk, and any branch's runs can restore a
-    # trunk cache until it's deleted. Best effort: a failure here must not fail the release, which
-    # central needs to be a successful run, so it shows as an error annotation instead.
-    deps-cleanup:
-        if: ${{ always() && needs.deps.result != 'skipped' }}
-        name: Delete private dependencies
-        needs: [ deps, e2e-tests ]
-        runs-on: ubuntu-latest
-        timeout-minutes: 5
-        continue-on-error: true
-        permissions:
-          actions: write
-
-        steps:
-
-            - shell: bash
-              env:
-                GH_TOKEN: ${{ github.token }}
-                KEY: ${{ needs.deps.outputs.cache-key }}
-              run: |
-                # Older than 6 hours: longer than any run needs its cache.
-                gh cache list --repo "$GITHUB_REPOSITORY" --key "${KEY%-*-*}-" --limit 100 --json key,createdAt \
-                  --jq '.[] | select((.createdAt | sub("\\.[0-9]+"; "") | fromdateiso8601) < now - 21600) | .key' |
-                  while read -r old; do
-                    gh cache delete "$old" --repo "$GITHUB_REPOSITORY" || echo "::warning::Couldn't delete the old cache $old."
-                  done
-                gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY" || {
-                  echo "::error::Couldn't delete the cache $KEY, which any branch's runs can restore. Delete it under Actions > Caches."
-                  exit 1
-                }

@@ -19,6 +19,7 @@ AUTHOR = {f"GIT_{role}_{field}": value for role in ("AUTHOR", "COMMITTER")
           for field, value in (("NAME", "Test"), ("EMAIL", "test@localhost"))}
 BODY = "".join(f"line {number}\n" for number in range(40))
 RELEASED = "* Fix - Released change.\n"
+SILENT = "Significance: patch\nType: fix\nComment: Not for users.\n"
 
 
 def edit(line, text="changed"):
@@ -62,14 +63,14 @@ class BackportTest(unittest.TestCase):
         git(cls.template, "init", "--quiet", "--initial-branch=trunk")
         commit(cls.template, "Plugin", {
             "composer.json": json.dumps({"extra": {"changelogger": {"types": {"add": "Add", "fix": "Fix"}}}}),
-            "src/a.php": BODY, "src/b.php": BODY, "src/old.php": "old\n",
+            "src/a.php": BODY, "src/b.php": BODY, "src/old.php": "old\n", "changelog/silent": SILENT,
             "changelog/start": change_file("Released change."),
             "changelog.txt": "*** Changelog ***\n\n= 1.1.0 - 2026-01-01 =\n* Fix - Earlier.\n",
             "readme.txt": "=== Plugin ===\n\n== Changelog ==\n\n= 1.1.0 - 2026-01-01 =\n* Fix - Earlier.\n",
         })
         git(cls.template, "switch", "--quiet", "--create", "release/1.2.0")
         section = replace("= 1.1.0", f"= 1.2.0 - 2026-02-02 =\n{RELEASED}\n= 1.1.0")
-        commit(cls.template, "Prepare 1.2.0", {"changelog/start": None, "changelog.txt": section, "readme.txt": section})
+        commit(cls.template, "Prepare 1.2.0", {"changelog/start": None, "changelog/silent": None, "changelog.txt": section, "readme.txt": section})
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -280,12 +281,14 @@ class BackportTest(unittest.TestCase):
         self.assertAccepted()
 
     def test_change_files_without_a_single_line(self):
-        self.pick(self.land({"changelog/quiet": "Significance: patch\nType: fix\nComment: Not for users.\n"}))
+        self.pick(self.land({"changelog/quiet": SILENT}))
         self.assertAccepted()
         self.pick(self.land({"changelog/odd": change_file("Odd.", "other")}))
         self.assertRejected("which changelog line changelog/odd becomes")
         self.pick(self.land({"changelog/crlf": change_file("Fixed a.").replace("\n", "\r\n")}))
         self.assertRejected("which changelog line changelog/crlf becomes")
+        self.pick(self.land({"changelog/joined": "Significance: patch\nType: fix\nFixed a.\n"}))
+        self.assertRejected("which changelog line changelog/joined becomes")
         self.pick(self.land({"changelog/long": change_file("One.\nTwo.")}))
         self.assertRejected("which changelog line changelog/long becomes")
 
@@ -293,21 +296,22 @@ class BackportTest(unittest.TestCase):
         self.pick(self.land({"changelog/fix-a": change_file("Fixed a.")}))
         self.release()
         self.pick(self.land({"changelog/fix-a": change_file("Fixed a and b.")}))
-        self.assertRejected("changelog/fix-a is already part of 1.2.0's changelog")
+        self.assertRejected("changelog/fix-a is already on release/1.2.0")
 
     def test_a_revert_of_a_change_in_the_release_changelog(self):
-        reverted = self.land({"src/a.php": edit(3), "changelog/start": None})
-        self.pick(reverted)
-        self.assertRejected("removes changelog/start, which is already in 1.2.0's changelog")
-        # The release never had this entry.
-        self.land({"changelog/later": change_file("Later.")})
-        self.pick(self.land({"src/b.php": edit(3), "changelog/later": None}))
+        self.land({"changelog/start": None, "changelog/renamed": change_file("Released change."), "changelog/later": change_file("Later.")})
+        self.pick(self.land({"src/a.php": edit(3), "changelog/renamed": None}))
+        self.assertRejected("removes changelog/renamed, but its line is already in 1.2.0's changelog")
+        # The release has no line for these.
+        self.pick(self.land({"src/b.php": edit(3), "changelog/later": None, "changelog/silent": None}))
         self.assertAccepted()
 
     def test_version_placeholders(self):
         since = "@since x.x.x"
-        landed = self.land({"src/a.php": edit(3, since), "tests/a.php": since, "docs.md": since, "package.json": since})
+        landed = self.land({"src/a.php": edit(3, f"{since}\n@version x.x.x"), "tests/a.php": since, "docs.md": since, "package.json": since})
         self.pick(landed)
+        self.assertRejected("Replace x.x.x with 1.2.0 in: src/a.php.")
+        self.pick(landed, files={"src/a.php": replace(since, "@since 1.2.0")})
         self.assertRejected("Replace x.x.x with 1.2.0 in: src/a.php.")
         self.pick(landed, files={"src/a.php": replace("x.x.x", "1.2.0")})
         self.assertAccepted()

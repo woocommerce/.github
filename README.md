@@ -168,7 +168,7 @@ This is for plugins whose release PR is never merged. After the release branch i
 
 1. Merge the fix to trunk.
 2. Create a branch from `release/X.Y.Z` and run `git cherry-pick -x <commit>` for the commit the trunk PR landed as. For a merge commit, add `-m 1`. Pick several in the order they landed, and keep one commit for each: the check reads only the last `cherry picked from` line of a commit.
-3. Do for the new changes what the release preparation did for the others. Keep each new file in `changelog/` and add its line to the version's section of `changelog.txt`, and of `readme.txt` if it has that section. In the PHP, JS, JSON, TXT, CSS and SCSS files that you changed, replace `x.x.x` with the version. Leave it in `tests/`, `package.json`, `readme.txt` and `changelog.txt`.
+3. Do for the new changes what the release preparation did for the others. Keep each new file in `changelog/` and add its line, such as `* Fix - Text.`, to the version's section of `changelog.txt`, and of `readme.txt` if it has that section. Skip the line if it's already there or the file has only a comment. In the PHP, JS, JSON, TXT, CSS and SCSS files that you changed, replace `x.x.x` with the version. Leave it in `tests/`, `package.json`, `readme.txt` and `changelog.txt`.
 4. Open a PR into `release/X.Y.Z`. To pick up later changes to the release branch, update the PR from that branch, never from trunk.
 
 The `(cherry picked from commit …)` lines only tell the check which commits to compare. It then checks that each one landed on trunk after the release branch was cut, applies them to the release branch itself, and compares every file and file mode with the PR. A missing change fails as an extra one does.
@@ -186,18 +186,18 @@ Target the plugin repositories and the branch pattern `release/*`, with these ru
 - **Block force pushes** and **Restrict deletions**. The release branch stays after the release.
 - As few bypass actors as possible. Whoever is on the list can skip the check. Someone on it has to delete the branch of an abandoned release before Start release can run again.
 
-The check trusts what is already on the release branch. Add a second ruleset for the same branches with only **Restrict creations**, and let only the identity that Start release uses bypass it. That identity can't be `GITHUB_TOKEN`, or anything else that a workflow on another branch of the plugin can use. Otherwise anyone with write access can create a release branch with changes that never landed on trunk. Keep the rulesets separate so that this identity can't skip the check.
+The check trusts what is already on the release branch. Add a second ruleset for the same branches with only **Restrict creations**, and let only the identity that Start release uses bypass it. That identity can't be `GITHUB_TOKEN`, or anything else that a workflow on another branch of the plugin can use. Otherwise anyone with write access can create a release branch with changes that never landed on trunk. Keep the rulesets separate so that this identity can't skip the check. The check trusts trunk too, so trunk has to require PRs and block force pushes.
 
 If the plugin runs `Validate @version Tag` on PRs into `release/` branches, make it skip them. It wants `x.x.x`, which a backport replaces with the version.
 
-Try the ruleset on one repository first. Confirm that Start release can still create the branch, that nobody else can create one, that a direct push is refused, that **Rebase and merge** isn't offered, that a correct backport passes and that one with an extra change can't merge. To change the check, land it here and then update the pinned SHA.
+Try the ruleset on one repository first. Confirm that Start release can still create the branch, that nobody else can create one, that a direct push is refused, that **Rebase and merge** isn't offered, that a correct backport passes, that one with an extra change can't merge, and that a commit that passed in a PR into one release branch still can't merge into another without its own run. To change the check, land it here and then update the pinned SHA.
 
 The check has these limits:
 
 - GitHub doesn't start it for PRs opened with a workflow's `GITHUB_TOKEN`, for PRs that were open before the ruleset, or when a PR's base branch changes. Push a commit, or close and reopen the PR.
 - A PR moved from one release branch to another keeps the result from the first one, so it can merge unchecked. Close and reopen it before merging.
 - GitHub doesn't run it again when the release branch moves. Update the PR from the release branch if another backport merged after the check passed.
-- A backport that replaces `x.x.x` can make the release PR conflict with trunk, where the line still says `x.x.x`. The check passes, but the release workflows refuse a release PR with conflicts.
+- The release PR can conflict with trunk when a backport replaces `x.x.x`, or when trunk changes a line next to one that the release changed. The check doesn't look at that, but the release workflows refuse a release PR with conflicts.
 - It accepts a commit that was reverted on trunk later. Reviewers have to catch that.
 
 ## When Dependabot cannot update a plugin dependency

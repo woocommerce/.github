@@ -241,7 +241,7 @@ test('Start Release rejects a bad ref or version without repeating it in the log
 	}
 });
 
-function preparePatch(t, {changelog = '= 1.2.3 - 2026-12-30 =\n* Fix - One.\n\n= 1.2.2 - 2026-11-01 =\n* Fix - Old.\n', env = {}} = {}) {
+function preparePatch(t, {changelog = '= 1.2.3 - 2026-12-30 =\n* Fix - One.\n\n= 1.2.2 - 2026-11-01 =\n* Fix - Old.\n', trunkChangelog = '= 1.2.2 - 2026-11-01 =\n* Fix - Old.\n', attributes = '', env = {}} = {}) {
 	const cwd = mkdtempSync(join(tmpdir(), 'release-central-repo-'));
 	t.after(() => rmSync(cwd, {recursive: true, force: true}));
 	const git = (...args) => {
@@ -252,14 +252,15 @@ function preparePatch(t, {changelog = '= 1.2.3 - 2026-12-30 =\n* Fix - One.\n\n=
 	git('init', '--quiet', '--initial-branch=trunk');
 	mkdirSync(join(cwd, 'changelog'));
 	writeFileSync(join(cwd, 'changelog/fix-one'), 'Significance: patch\nType: fix\n\nOne.\n');
-	writeFileSync(join(cwd, 'changelog.txt'), '= 1.2.2 - 2026-11-01 =\n* Fix - Old.\n');
+	writeFileSync(join(cwd, 'changelog.txt'), trunkChangelog);
+	writeFileSync(join(cwd, '.gitattributes'), attributes);
 	git('add', '.');
 	git('commit', '--quiet', '-m', 'Trunk');
 	const base = git('rev-parse', 'HEAD');
 	rmSync(join(cwd, 'changelog/fix-one'));
 	writeFileSync(join(cwd, 'changelog.txt'), changelog);
-	git('add', '-u');
-	git('commit', '--quiet', '-m', 'Release');
+	const committed = runStep(t, start, 'Commit the release changes', {cwd, env: {VERSION: '1.2.3'}});
+	assert.equal(committed.status, 0, committed.stderr);
 	const run = runStep(t, start, 'Prepare the release patch', {cwd, env: {GITHUB_SHA: base, VERSION: '1.2.3', WP_VERSION: '', WC_VERSION: '11.4', ...env}});
 	return {...run, base, git};
 }
@@ -274,6 +275,14 @@ test('the release patch turns the dispatched commit into the release commit', t 
 	git('checkout', '--quiet', base);
 	git('apply', '--index', join(outputs.dir, 'release.patch'));
 	assert.equal(git('write-tree'), tree);
+});
+
+test('the release patch is text and keeps a missing final newline, as central requires', t => {
+	const {outputs, git} = preparePatch(t, {trunkChangelog: '= 1.2.2 - 2026-11-01 =\n* Fix - Old.', attributes: '* -diff\n'});
+	const patch = readFileSync(join(outputs.dir, 'release.patch'), 'utf8');
+	assert.match(patch, /^\+\* Fix - One\.$/m);
+	assert.doesNotMatch(patch, /^(GIT binary patch|Binary files )/m);
+	assert.match(git('diff', '--text', 'HEAD~1', 'HEAD', '--', 'changelog.txt'), /^ \* Fix - Old\.\n\\ No newline at end of file$/m);
 });
 
 test('no release patch without a changelog section or on another base', t => {

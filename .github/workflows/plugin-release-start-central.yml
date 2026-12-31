@@ -142,6 +142,13 @@ jobs:
               run: |
                 git config user.name "github-actions[bot]"
                 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                # Compiling and syncing the changelog can add a final newline. Central refuses a patch
+                # that does.
+                for file in changelog.txt readme.txt; do
+                  if [[ -f "$file" && -n $(git show "HEAD:$file" | tail -c1) && -z $(tail -c1 "$file") ]]; then
+                    truncate -s -1 "$file"
+                  fi
+                done
                 git checkout -b "release/${VERSION}"
                 git add -u
                 git commit -m "Bump version to ${VERSION}"
@@ -163,7 +170,8 @@ jobs:
 
                 PATCH_DIR=$(mktemp -d "$RUNNER_TEMP/release-patch.XXXXXX")
                 echo "dir=$PATCH_DIR" >> "$GITHUB_OUTPUT"
-                git diff --binary --full-index --no-ext-diff --no-textconv --no-renames --no-color \
+                # Central takes only a text diff, also for files that .gitattributes marks as binary.
+                git diff --text --full-index --no-ext-diff --no-textconv --no-renames --no-color \
                   "$BASE_SHA" HEAD > "$PATCH_DIR/release.patch"
                 jq -n \
                   --arg version "$VERSION" \

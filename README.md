@@ -10,9 +10,9 @@ Plugin repositories keep the event triggers, required checks, and repository set
 | `ci-trunk.yml` | Push to the default branch | `plugin-trunk-ci.yml` or `plugin-trunk-ci-private-deps.yml` |
 | `ci-cron.yml` and `ci-cron-qit.yml` | Schedule or manual dispatch | `plugin-cron-ci.yml` and `plugin-cron-qit.yml` |
 | `manual-ci.yml` | Manual dispatch | `plugin-test-runner.yml` or `plugin-test-runner-private-deps.yml` |
-| `release-start.yml` | Manual dispatch | `plugin-release-start.yml` |
+| `release-start.yml` | Manual dispatch | `plugin-release-start.yml` or `plugin-release-start-central.yml` |
 | `ci-release-smoke-test.yml` | Release branch push | `plugin-release-smoke-test.yml` |
-| `ci-release.yml` | Manual dispatch | `plugin-release.yml` |
+| `ci-release.yml` | Manual dispatch | `plugin-release.yml` or `plugin-release-central.yml` |
 | `test-the-build.yml` | Pull request, including drafts | `plugin-test-the-build.yml` |
 
 `plugin-pr-ci-private-deps.yml` is `plugin-pr-ci.yml` with the integration suite's and E2E's private plugins and PHPStan's private stubs taken from the [private dependencies broker](https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md), through `plugin-phpunit-private-deps.yml`, `plugin-e2e-private-deps.yml` and `plugin-phpstan-private-deps.yml`. The plain workflows take no token: they install only public stubs and WordPress.org plugins. When a run needs a private plugin, trusted runs fail and untrusted runs skip the tests that need it. To use `plugin-pr-ci-private-deps.yml`:
@@ -183,6 +183,12 @@ Use **Re-run failed jobs** for lint, PHPUnit, ZIP build, broker download, or E2E
 If broker-backed E2E fails, start a new **Publish release** run from trunk for the same release branch. The previous attempt's private dependency cache has been cleaned up, and E2E rejects a key from that attempt. Each new dispatch pins its candidate and ZIP.
 
 After E2E passes, use **Re-run failed jobs** to retry publishing, deployment, or QIT package publishing. **Re-run all jobs** is rejected once an earlier attempt has successfully pinned the release candidate.
+
+### Releases deployed by release-central
+
+Plugins onboarded to `Automattic/release-central` call `plugin-release-start-central.yml` and `plugin-release-central.yml` instead, and move both callers together. These workflows take no secrets: the first uploads the release patch, the second stops after the GitHub release, and central does the rest. Copy the inputs and permissions from each workflow's header. They don't send Slack messages or publish QIT packages.
+
+Don't rerun either workflow in GitHub. Central accepts only the first attempt of a build, so **Publish release** refuses a rerun. Press the task again in Releases V2, which starts a new run.
 
 ## Checking QIT packages on pull requests
 

@@ -190,9 +190,9 @@ Plugins onboarded to `Automattic/release-central` call `plugin-release-start-cen
 
 Start and retry both workflows from Releases V2, not from GitHub's Actions tab. Central accepts only the first attempt of a build that Releases V2 started. **Publish release** refuses a rerun, but not a run started by hand, which leaves a GitHub release that central won't deploy. If an earlier build already released the version, follow the troubleshooting table in release-central's README before you press **Build and tag** again. If only the private plugin cleanup failed, delete that cache by hand, because rerunning the job also makes central refuse the build.
 
-The release PR is never merged. It records the approval of the exact commit that ships, so **Publish release** needs it open, approved at its latest commit, passing its required checks and free of conflicts with trunk. After the release, central closes it and keeps the release branch. Land fixes on trunk first and backport them with a PR into the release branch. Changes to the release branch need a new approval on the release PR.
+The release PR is never merged. It records the approval of the exact commit that ships, so **Publish release** needs it open, approved at its latest commit, passing its required checks and free of conflicts with trunk. After the release, central closes it and keeps the release branch. Land fixes on trunk first and backport them with a PR into the release branch. Changes to the release branch need a new approval on the release PR. A backport that replaces `x.x.x` with the version can make the release PR conflict with trunk, where the line still says `x.x.x`.
 
-A separate PR brings the version, the replaced `x.x.x` tags and the changelog back to trunk and removes the change files that shipped. Merge it before you press **Prepare** for the next version, which otherwise lists those changes again and gives the tags the wrong version.
+A separate PR brings the version, the replaced `x.x.x` tags and the changelog back to trunk and removes the change files that shipped. Merge it before you press **Prepare** for the next version. Otherwise that release lists those changes again and gives the tags the wrong version.
 
 ## Checking QIT packages on pull requests
 

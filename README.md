@@ -186,11 +186,11 @@ After E2E passes, use **Re-run failed jobs** to retry publishing, deployment, or
 
 ### Releases deployed by release-central
 
-Plugins onboarded to `Automattic/release-central` call `plugin-release-start-central.yml` and `plugin-release-central.yml` instead, and move both callers together. **Prepare release** runs Composer packages from `release/X.Y`, so before a plugin calls it, require PRs and the release backport check on `release/*`, and restrict who can create those branches. These workflows take no secrets: the first uploads the release patch, the second stops after the GitHub release, and central does the rest. Copy the inputs and permissions from each workflow's header. They don't send Slack messages or publish QIT packages.
+Plugins onboarded to `Automattic/release-central` call `plugin-release-start-central.yml` and `plugin-release-central.yml` instead, and move both callers together. **Prepare release** runs Composer packages from `release/X.Y`, so before a plugin calls it, require PRs and the release backport check on `release/*`. These workflows take no secrets: the first uploads the release patch, the second stops after the GitHub release, and central does the rest. Copy the inputs and permissions from each workflow's header. They don't send Slack messages or publish QIT packages.
 
 Start and retry both workflows from Releases V2, not from GitHub's Actions tab. Central accepts only the first attempt of a build that Releases V2 started. **Publish release** refuses a rerun, but not a run started by hand, which leaves a GitHub release that central won't deploy. If an earlier build already released the version, follow the troubleshooting table in release-central's README before you press **Build and tag** again. If only the private plugin cleanup failed, delete that cache by hand, because rerunning the job also makes central refuse the build.
 
-Every `X.Y.Z` is released from one `release/X.Y` branch, which is cut from trunk for `X.Y.0`, never merged back and never deleted. Fixes land on trunk first. Then cherry-pick them onto the branch in a PR of their own, with their change files and `x.x.x` left as they are. Only **Prepare release** turns those into the changelog and the version.
+Every `X.Y.Z` is released from one `release/X.Y` branch, which is never merged back and never deleted. It's cut from trunk for `X.Y.0`, or from the last tag of a line that shipped before the plugin moved to central. Fixes land on trunk first. Then cherry-pick them onto the branch in a PR of their own, with their change files and `x.x.x` left as they are. Only **Prepare release** turns those into the changelog and the version.
 
 | | `X.Y.0` | A patch, such as `X.Y.1` |
 |---|---|---|
@@ -203,7 +203,7 @@ Something merged into `release/X.Y` after the preparation needs a new one: press
 
 **Build and tag** refuses a patch unless its preparation PR came from a bot, someone with write access approved it before it was merged, and exactly the approved content landed on the commit it was prepared on. Central also checks that its own app opened the PR. **Build and tag** refuses any version that still has a change file or an `x.x.x` to replace.
 
-If `release/X.Y` is gone, **Prepare release** only names the line's last tag, and central decides whether it can restore the branch there. Backport the fixes after that, then press **Prepare release** again. A line without a tag can't get a patch.
+A plugin's first release through central can be a patch. If there's no `release/X.Y`, because the line shipped before the plugin moved to central or because someone deleted the branch, **Prepare release** only names the line's last tag, and central decides whether it can create the branch there. Backport the fixes after that, then press **Prepare release** again. A line without a tag can't get a patch.
 
 After **Finish**, central's **Update trunk** opens a PR that brings the version and changelog back to trunk and removes the change files that shipped. Merge it before you prepare the next `X.Y.0`. Otherwise that release would list the same changes again, and central refuses to start it.
 

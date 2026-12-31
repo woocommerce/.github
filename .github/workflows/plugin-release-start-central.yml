@@ -11,8 +11,8 @@ name: Start Release (central deploy)
 #
 # It always runs from trunk, but only X.Y.0 is built on trunk, once. Everything later in the line is
 # built on its release/X.Y branch. Preparing the same version again adds what was backported since,
-# and the patch is empty if there's nothing to add. If the branch is gone, this only names the line's
-# last tag, with an empty patch: central restores the branch there, so that fixes can be backported.
+# and the patch is empty if there's nothing to add. If a released line has no branch, this only names
+# its last tag, with an empty patch: central creates the branch there, so that fixes can be backported.
 #
 #   start:
 #     name: Start

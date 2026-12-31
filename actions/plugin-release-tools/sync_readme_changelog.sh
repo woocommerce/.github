@@ -3,6 +3,8 @@
 # Copies a release's entries from changelog.txt into the readme.txt changelog,
 # which is where WordPress.org reads the changelog from. Does nothing when
 # readme.txt has no "== Changelog ==" section.
+# check-release-backport.yml computes the same changes. Update it too, and the
+# commit its ruleset pins.
 #
 # Usage: sync_readme_changelog.sh <version>
 

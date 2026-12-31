@@ -2,6 +2,8 @@
 
 # Plugin Version Update Script
 # This script updates version numbers across plugin files
+# check-release-backport.yml computes the same changes. Update it too, and the commit its ruleset pins, or it
+# refuses every preparation.
 
 set -e  # Exit on any error
 

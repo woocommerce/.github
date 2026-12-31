@@ -188,7 +188,7 @@ After E2E passes, use **Re-run failed jobs** to retry publishing, deployment, or
 
 Plugins onboarded to `Automattic/release-central` call `plugin-release-start-central.yml` and `plugin-release-central.yml` instead, and move both callers together. These workflows take no secrets: the first uploads the release patch, the second stops after the GitHub release, and central does the rest. Copy the inputs and permissions from each workflow's header. They don't send Slack messages or publish QIT packages.
 
-Don't rerun either workflow in GitHub. Central accepts only the first attempt of a build, so **Publish release** refuses a rerun. Press the task again in Releases V2, which starts a new run.
+Start and retry both workflows from Releases V2, not from GitHub's Actions tab. Central accepts only the first attempt of a build that Releases V2 started. **Publish release** refuses a rerun, but not a run started by hand, which leaves a GitHub release that central won't deploy. If an earlier build already released the version, follow the troubleshooting table in release-central's README before you press **Build and tag** again.
 
 ## Checking QIT packages on pull requests
 

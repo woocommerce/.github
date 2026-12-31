@@ -190,9 +190,22 @@ Plugins onboarded to `Automattic/release-central` call `plugin-release-start-cen
 
 Start and retry both workflows from Releases V2, not from GitHub's Actions tab. Central accepts only the first attempt of a build that Releases V2 started. **Publish release** refuses a rerun, but not a run started by hand, which leaves a GitHub release that central won't deploy. If an earlier build already released the version, follow the troubleshooting table in release-central's README before you press **Build and tag** again. If only the private plugin cleanup failed, delete that cache by hand, because rerunning the job also makes central refuse the build.
 
-The release PR is never merged. It records the approval of the exact commit that ships, so **Publish release** needs it open, approved at its latest commit, passing its required checks and free of conflicts with trunk. After the release, central closes it and keeps the release branch. Land fixes on trunk first and backport them with a PR into the release branch. Changes to the release branch need a new approval on the release PR. It can conflict with trunk when a backport replaces `x.x.x` with the version, or when trunk changes a line next to one that the release changed.
+Every `X.Y.Z` is released from one `release/X.Y` branch, which is cut from trunk for `X.Y.0`, never merged back and never deleted. Fixes land on trunk first. Then cherry-pick them onto the branch in a PR of their own, with their change files and `x.x.x` left as they are. Only **Prepare release** turns those into the changelog and the version.
 
-After **Finish**, press **Update trunk**. It opens a PR that brings the version and changelog back to trunk and removes the change files that shipped. Merge it before you press **Prepare** for the next version. Otherwise that release would list the same changes again, and central refuses to start it.
+| | `X.Y.0` | A patch, such as `X.Y.1` |
+|---|---|---|
+| **Prepare release** builds on | trunk, the first time | the tip of `release/X.Y`, never trunk |
+| Approve | the open release PR from `release/X.Y` into trunk | the preparation PR into `release/X.Y`, then merge it |
+| **Build and tag** releases | the release PR's latest commit | the commit that the preparation PR landed as |
+| Conflicts with trunk | block the release | don't matter |
+
+Something merged into `release/X.Y` after the preparation needs a new one: press **Prepare release** for the same version again. It adds the new changes to that version's changelog. Merge its preparation PR, and for `X.Y.0` approve the release PR again. Do the same if a preparation PR was merged without an approval, or after the branch had moved. If there's nothing new to add, its PR is empty and only asks for the approval. Don't merge anything into `release/X.Y` between **Build and tag** for `X.Y.0` and **Finish**, because it also changes the release PR.
+
+**Build and tag** refuses a patch unless its preparation PR came from a bot, someone with write access approved it before it was merged, and exactly the approved content landed on the commit it was prepared on. Central also checks that its own app opened the PR. **Build and tag** refuses any version that still has a change file or an `x.x.x` to replace.
+
+If `release/X.Y` is gone, **Prepare release** only names the line's last tag, and central decides whether it can restore the branch there. Backport the fixes after that, then press **Prepare release** again. A line without a tag can't get a patch.
+
+After **Finish**, central's **Update trunk** opens a PR that brings the version and changelog back to trunk and removes the change files that shipped. Merge it before you prepare the next `X.Y.0`. Otherwise that release would list the same changes again, and central refuses to start it.
 
 ## Checking QIT packages on pull requests
 

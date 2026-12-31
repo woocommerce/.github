@@ -56,26 +56,29 @@ console.log(JSON.stringify(match[1]));
 
 const logins = {1: 'writer', 2: 'admin', 3: 'reader', 4: 'outsider', 5: 'example[bot]'};
 let reviewId = 0;
-const review = (id, state, sha = commit) => ({id: ++reviewId, user: {id, login: logins[id], type: id === 5 ? 'Bot' : 'User'}, state, commit_id: sha});
+const review = (id, state, sha = commit, submitted_at = '2026-12-30T10:00:00Z') => ({id: ++reviewId, user: {id, login: logins[id], type: id === 5 ? 'Bot' : 'User'}, state, commit_id: sha, submitted_at});
 const access = (id, permission) => ({permission, user: {id}});
-const pullRequest = {number: 7, draft: false, head: {sha: commit, ref: 'release/1.2.3', repo: {full_name: 'woocommerce/example'}}};
-const prResponses = ({reviews = [review(1, 'APPROVED')], view = {}, checks = [], pulls = [pullRequest], permissions = {}} = {}) => ({
+const pullRequest = {number: 7, draft: false, head: {sha: commit, ref: 'release/1.2', repo: {full_name: 'woocommerce/example'}}};
+const reviewResponses = ({reviews, permissions = {}}) => ({
 	...Object.fromEntries(Object.entries({writer: access(1, 'write'), admin: access(2, 'admin'), reader: access(3, 'read'), outsider: access(4, 'none'), ...permissions})
 		.map(([login, response]) => [`collaborators/${login}/permission`, response])),
 	'pulls/7/reviews': reviews,
+});
+const prResponses = ({reviews = [review(1, 'APPROVED')], view = {}, checks = [], pulls = [pullRequest], permissions} = {}) => ({
+	...reviewResponses({reviews, permissions}),
 	'api --method GET repos/woocommerce/example/pulls': pulls,
 	'pr checks 7': checks,
 	'pr view 7': {state: 'OPEN', isDraft: false, baseRefName: 'trunk', headRefOid: commit, mergeStateStatus: 'CLEAN', reviewDecision: '', ...view},
 });
 const resolve = (t, {env = {}, ...pr} = {}) => runStep(t, release, 'Resolve release PR and commit', {
-	env: {RELEASE_BRANCH: 'release/1.2.3', ...env},
+	env: {RELEASE_VERSION: '1.2.0', ...env},
 	responses: prResponses(pr),
 });
 
 test('pins the head commit of the approved release PR', t => {
 	const run = resolve(t, {reviews: [review(1, 'CHANGES_REQUESTED'), review(1, 'APPROVED'), review(1, 'COMMENTED')]});
 	assert.equal(run.status, 0, run.stdout + run.stderr);
-	assert.deepEqual(run.outputs, {commit, 'pull-request': '7', version: '1.2.3'});
+	assert.deepEqual(run.outputs, {commit, 'pull-request': '7', version: '1.2.0'});
 });
 
 for (const [label, options] of [
@@ -107,6 +110,7 @@ for (const [label, options, message] of [
 	['a PR that trunk\'s rules block', {view: {mergeStateStatus: 'BLOCKED'}}, /meet the trunk merge requirements/],
 	['a rerun', {env: {GITHUB_RUN_ATTEMPT: '2'}}, /refuses a build that was rerun/],
 	['another ref', {env: {GITHUB_REF: 'refs/tags/trunk'}}, /Run this workflow from trunk/],
+	['a branch name', {env: {RELEASE_VERSION: 'release/1.2'}}, /with an X.Y.Z version/],
 ]) {
 	test(`does not pin a release for ${label}`, t => {
 		const run = resolve(t, options);
@@ -128,7 +132,7 @@ for (const [label, options] of [
 }
 
 test('the release job checks the PR again before it releases', t => {
-	const check = pr => runStep(t, release, 'Check the release PR again', {env: {RELEASE_PR: '7', GH_RELEASE_COMMIT: commit}, responses: prResponses(pr)}).status;
+	const check = pr => runStep(t, release, 'Check the release PR again', {env: {RELEASE_PR: '7', RELEASE_VERSION: '1.2.0', GH_RELEASE_COMMIT: commit}, responses: prResponses(pr)}).status;
 	assert.equal(check(), 0);
 	assert.equal(check({view: {mergeStateStatus: 'UNSTABLE'}}), 0);
 	for (const view of [{headRefOid: 'c'.repeat(40)}, {baseRefName: 'develop'}, {isDraft: true}, {state: 'CLOSED'}]) {
@@ -136,6 +140,84 @@ test('the release job checks the PR again before it releases', t => {
 	}
 	assert.equal(check({reviews: [review(1, 'APPROVED'), review(1, 'DISMISSED')]}), 1);
 	assert.match(job('release'), /name: Check the release PR again\n[\s\S]+name: Release\n/);
+});
+
+const approvedHead = 'd'.repeat(40);
+const preparedOn = 'e'.repeat(40);
+const later = 'f'.repeat(40);
+const preparation = {
+	number: 7, merged_at: '2026-12-30T12:00:00Z', merge_commit_sha: commit, user: {type: 'Bot'}, base: {ref: 'release/1.2'},
+	head: {sha: approvedHead, ref: 'prepare/1.2.3-eeeeeeeeeeee', repo: {full_name: 'woocommerce/example'}},
+};
+const patchResponses = ({tip = commit, tag, pulls = [preparation], reviews = [review(1, 'APPROVED', approvedHead)], landed = {}, approved = {}, permissions} = {}) => {
+	const ref = (name, sha, type = 'commit') => ({ref: name, object: {type, sha}});
+	const contents = {tree: {sha: 'tree'}, parents: [{sha: preparedOn}]};
+	return {
+		...reviewResponses({reviews, permissions}),
+		// GitHub matches refs by prefix.
+		'matching-refs/tags/1.2.3': tag === 'fail' ? tag : [ref('refs/tags/1.2.30', later), ...(tag ? [ref('refs/tags/1.2.3', tag)] : [])],
+		'matching-refs/heads/release/1.2': tip === 'fail' ? tip : [ref('refs/heads/release/1.20', later), ...(tip ? [ref('refs/heads/release/1.2', tip)] : [])],
+		'pulls?state=closed&base=release/1.2&': pulls,
+		[`git/commits/${commit}`]: {...contents, ...landed},
+		[`git/commits/${approvedHead}`]: {...contents, ...approved},
+	};
+};
+const resolvePatch = (t, options) => runStep(t, release, 'Resolve release PR and commit', {env: {RELEASE_VERSION: '1.2.3'}, responses: patchResponses(options)});
+
+for (const [label, options] of [
+	['its preparation PR landed as approved', {}],
+	['the approver approved again after the merge', {reviews: [review(1, 'APPROVED', approvedHead), review(1, 'APPROVED', approvedHead, '2026-12-30T13:00:00Z')]}],
+	['an earlier build tagged it and the line moved on', {tag: commit, tip: later}],
+	['the line is gone but the tag is there', {tag: commit, tip: ''}],
+	['an earlier preparation of it was merged too', {pulls: [{...preparation, number: 6, merge_commit_sha: later, merged_at: '2026-12-29T12:00:00Z'}, preparation]}],
+	['backports, other versions and closed PRs are in the list', {pulls: [
+		preparation,
+		{...preparation, number: 8, merged_at: null},
+		{...preparation, number: 9, merged_at: '2026-12-31T12:00:00Z', head: {...preparation.head, ref: 'backport/fix'}},
+		{...preparation, number: 10, merged_at: '2026-12-31T12:00:00Z', head: {...preparation.head, ref: 'prepare/1.2.30-eeeeeeeeeeee'}},
+	]}],
+]) {
+	test(`pins a patch when ${label}`, t => {
+		const run = resolvePatch(t, options);
+		assert.equal(run.status, 0, run.stdout + run.stderr);
+		assert.deepEqual(run.outputs, {commit, 'pull-request': '7', version: '1.2.3'});
+	});
+}
+
+for (const [label, options, message] of [
+	['a backport merged after its preparation', {tip: later}, /isn't the merge of a 1\.2\.3 preparation PR/],
+	['no preparation PR', {pulls: []}, /isn't the merge of a 1\.2\.3 preparation PR/],
+	['a preparation PR that a person opened', {pulls: [{...preparation, user: {type: 'User'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
+	['a preparation PR from a fork', {pulls: [{...preparation, head: {...preparation.head, repo: {full_name: 'fork/example'}}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
+	['a tag on another commit', {tag: later}, /isn't the merge of a 1\.2\.3 preparation PR/],
+	['a merge that landed other content', {landed: {tree: {sha: 'other'}}}, /isn't what was approved/],
+	['a merge onto a line that had moved', {landed: {parents: [{sha: later}, {sha: approvedHead}]}}, /isn't what was approved/],
+	['an approved commit that is a merge', {approved: {parents: [{sha: preparedOn}, {sha: later}]}}, /isn't what was approved/],
+	['a merge that nobody approved', {reviews: []}, /needs an approval at/],
+	['an approval after the merge', {reviews: [review(1, 'APPROVED', approvedHead, '2026-12-30T13:00:00Z')]}, /needs an approval at .+ before it was merged/],
+	['an approval of an older commit', {reviews: [review(1, 'APPROVED')]}, /needs an approval at/],
+	['an approval that was dismissed', {reviews: [review(1, 'APPROVED', approvedHead), review(1, 'DISMISSED', approvedHead)]}, /needs an approval at/],
+	['changes requested after the merge', {reviews: [review(1, 'APPROVED', approvedHead), review(2, 'CHANGES_REQUESTED', approvedHead, '2026-12-30T13:00:00Z')]}, /admin requested changes/],
+	['no line and no tag', {tip: ''}, /release\/1\.2 doesn't exist/],
+	['a tag that can\'t be read', {tag: 'fail'}, /Could not read tag 1\.2\.3/],
+	['a line that can\'t be read', {tip: 'fail'}, /Could not read release\/1\.2/],
+	['pull requests that can\'t be listed', {pulls: 'fail'}, /Could not list/],
+]) {
+	test(`does not pin a patch for ${label}`, t => {
+		const run = resolvePatch(t, options);
+		assert.equal(run.status, 1, run.stdout + run.stderr);
+		assert.match(run.stdout, message);
+		assert.equal(run.outputs.commit, undefined);
+	});
+}
+
+test('the release job checks a patch again before it releases', t => {
+	const check = options => runStep(t, release, 'Check the release PR again', {env: {RELEASE_PR: '7', RELEASE_VERSION: '1.2.3', GH_RELEASE_COMMIT: commit}, responses: patchResponses(options)});
+	assert.equal(check().status, 0);
+	const moved = check({tip: later});
+	assert.equal(moved.status, 1);
+	assert.match(moved.stdout, /not at a{40}/);
+	assert.equal(check({reviews: []}).status, 1);
 });
 
 test('an existing release is completed only when a workflow created it and its ZIP', t => {
@@ -266,7 +348,8 @@ test('Start Release rejects a bad ref or version without repeating it in the log
 	}
 });
 
-function preparePatch(t, {changelog = '= 1.2.3 - 2026-12-30 =\n* Fix - One.\n\n= 1.2.2 - 2026-11-01 =\n* Fix - Old.\n', trunkChangelog = '= 1.2.2 - 2026-11-01 =\n* Fix - Old.\n', attributes = '', env = {}} = {}) {
+// A plugin repository with trunk at 1.1.4 and, as in a runner's full checkout, its line as a remote branch.
+function plugin(t) {
 	const cwd = mkdtempSync(join(tmpdir(), 'release-central-repo-'));
 	t.after(() => rmSync(cwd, {recursive: true, force: true}));
 	const git = (...args) => {
@@ -274,28 +357,169 @@ function preparePatch(t, {changelog = '= 1.2.3 - 2026-12-30 =\n* Fix - One.\n\n=
 		assert.equal(run.status, 0, run.stderr);
 		return run.stdout.trim();
 	};
+	const commitFiles = files => {
+		for (const [name, content] of Object.entries(files)) {
+			content === null ? rmSync(join(cwd, name)) : writeFileSync(join(cwd, name), content);
+		}
+		git('add', '--all');
+		git('commit', '--quiet', '--allow-empty', '-m', 'Change');
+		return git('rev-parse', 'HEAD');
+	};
 	git('init', '--quiet', '--initial-branch=trunk');
 	mkdirSync(join(cwd, 'changelog'));
-	writeFileSync(join(cwd, 'changelog/fix-one'), 'Significance: patch\nType: fix\n\nOne.\n');
-	writeFileSync(join(cwd, 'changelog.txt'), trunkChangelog);
-	writeFileSync(join(cwd, '.gitattributes'), attributes);
-	git('add', '.');
-	git('commit', '--quiet', '-m', 'Trunk');
-	const base = git('rev-parse', 'HEAD');
+	const at = version => ({'package.json': JSON.stringify({version}), 'changelog.txt': `= ${version} - 2026-12-01 =\n* Fix - Old.\n`});
+	const trunk = commitFiles({...at('1.1.4'), 'changelog/.gitkeep': ''});
+	const line = sha => git('update-ref', 'refs/remotes/origin/release/1.2', sha);
+	const find = (version, env = {}) => runStep(t, start, 'Find the commit to build on', {cwd, env: {GITHUB_SHA: trunk, VERSION: version, ...env}});
+	return {cwd, git, commitFiles, at, trunk, line, find};
+}
+
+test('X.Y.0 is built on trunk once, and every patch on its line', t => {
+	const {git, commitFiles, at, trunk, line, find} = plugin(t);
+	const builds = (version, outputs) => {
+		const run = find(version);
+		assert.equal(run.status, 0, run.stdout + run.stderr);
+		assert.deepEqual(run.outputs, outputs);
+		assert.equal(git('rev-parse', 'HEAD'), outputs.sha);
+	};
+	git('tag', '1.1.4', trunk);
+	builds('1.2.0', {again: 'false', ref: 'refs/heads/trunk', restore: 'false', sha: trunk});
+
+	const ref = 'refs/heads/release/1.2';
+	let tip = commitFiles(at('1.2.0'));
+	line(tip);
+	builds('1.2.0', {again: 'true', ref, restore: 'false', sha: tip});
+	for (const [released, next] of [['1.2.0', '1.2.1'], ['1.2.1', '1.2.2'], ['1.2.9', '1.2.10']]) {
+		tip = commitFiles(at(released));
+		git('tag', released, tip);
+		const backport = commitFiles({'changelog/fix': released});
+		line(backport);
+		builds(next, {again: 'false', ref, restore: 'false', sha: backport});
+		line(tip);
+	}
+
+	git('update-ref', '-d', 'refs/remotes/origin/release/1.2');
+	git('tag', '1.2.10-beta', trunk);
+	git('tag', '1.20.0', trunk);
+	builds('1.2.10', {again: 'false', ref: 'refs/tags/1.2.9', restore: 'true', sha: tip});
+});
+
+test('a version is not built on a line that it does not follow', t => {
+	const {git, commitFiles, at, trunk, line, find} = plugin(t);
+	const refuses = (version, message, env) => {
+		const run = find(version, env);
+		assert.equal(run.status, 1, run.stdout + run.stderr);
+		assert.match(run.stdout, message);
+		assert.deepEqual(run.outputs, {'': undefined});
+	};
+	refuses('1.2.1', /A patch is never built on trunk/);
+
+	const shipped = commitFiles(at('1.2.1'));
+	git('tag', '1.2.1');
+	for (const version of ['1.2.0', '1.2.1']) {
+		refuses(version, /1\.2\.1 is already tagged/);
+	}
+	line(trunk);
+	refuses('1.2.2', /doesn't contain the last release, 1\.2\.1/);
+	line(commitFiles(at('1.2.2')));
+	refuses('1.2.3', /is at version 1\.2\.2, .+ prepare 1\.2\.2 again/);
+	line(commitFiles({'changelog.txt': at('1.2.1')['changelog.txt']}));
+	refuses('1.2.2', /changelog\.txt doesn't start with 1\.2\.2/);
+
+	// A tag whose files are another version's can't be trusted as the line's last release.
+	git('update-ref', '-d', 'refs/remotes/origin/release/1.2');
+	git('tag', '1.2.5', shipped);
+	refuses('1.2.6', /refs\/tags\/1\.2\.5 is at version 1\.2\.1/);
+});
+
+test('a line without a release is only prepared again as X.Y.0', t => {
+	const {trunk, line, find} = plugin(t);
+	line(trunk);
+	for (const version of ['1.2.0', '1.2.1']) {
+		const run = find(version);
+		assert.equal(run.status, 1);
+		assert.match(run.stdout, /isn't the last release of 1\.2 \(none\)/);
+	}
+});
+
+test('only a version that was prepared before can go without change files', t => {
+	const {cwd, commitFiles} = plugin(t);
+	const check = (AGAIN, RESTORE = 'false') => runStep(t, start, 'Check for change files', {cwd, env: {AGAIN, RESTORE}});
+	assert.equal(check('false').status, 1);
+	assert.equal(check('true').outputs.found, '0');
+	assert.equal(check('false', 'true').outputs.found, '0');
+	commitFiles({'changelog/fix': 'Fix'});
+	assert.equal(check('false').outputs.found, '1');
+	assert.equal(check('true').outputs.found, '1');
+});
+
+test('preparing a version again adds to its changelog entries', t => {
+	const {cwd, commitFiles} = plugin(t);
+	const compile = (change, AGAIN) => {
+		commitFiles({'changelog/fix': change});
+		// Answers for changelogger.
+		mkdirSync(join(cwd, 'vendor/bin'), {recursive: true});
+		writeFileSync(join(cwd, 'vendor/bin/changelogger'), '<?php echo implode( " ", array_slice( $argv, 1 ) ), "\\n";');
+		const run = runStep(t, start, 'Compile changelog', {cwd, env: {AGAIN, VERSION: '1.2.3'}});
+		assert.equal(run.status, 0, run.stderr);
+		return run.stdout.split('\n')[0];
+	};
+	const change = 'Significance: patch\nType: fix\n\nFixed a.\n';
+	assert.equal(compile(change, 'false'), 'write --use-version=1.2.3 --no-interaction');
+	assert.equal(compile(change, 'true'), 'write --amend --use-version=1.2.3 --no-interaction');
+	compile('Significance: patch\nType: fix\nComment: Not for users.\n', 'true');
+	assert.deepEqual(readdirSync(join(cwd, 'changelog')), ['.gitkeep']);
+});
+
+test('readme.txt gets the version\'s current entries once', t => {
+	const {cwd, commitFiles} = plugin(t);
+	const old = '= 1.2.2 - 2026-12-01 =\n* Fix - Old.\n';
+	const sync = (readme, entries) => {
+		commitFiles({'readme.txt': `== Changelog ==\n\n${readme}${old}`, 'changelog.txt': `= 1.2.3 - 2026-12-30 =\n${entries}\n${old}`});
+		const run = runStep(t, start, 'Sync readme.txt changelog', {cwd, env: {VERSION: '1.2.3'}});
+		assert.equal(run.status, 0, run.stderr);
+		return readFileSync(join(cwd, 'readme.txt'), 'utf8');
+	};
+	const both = '* Add - New.\n* Fix - One.\n';
+	const expected = `== Changelog ==\n\n= 1.2.3 - 2026-12-30 =\n${both}\n${old}`;
+	assert.equal(sync('', both), expected);
+	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n\n', both), expected);
+});
+
+test('a release needs everything on it to be prepared', t => {
+	const {cwd, commitFiles} = plugin(t);
+	mkdirSync(join(cwd, 'tests'));
+	const check = files => {
+		commitFiles(files);
+		return runStep(t, release, 'Check that everything was prepared', {cwd, env: {RELEASE_VERSION: '1.2.3'}});
+	};
+	assert.equal(check({'a.php': '@since 1.2.3', 'tests/a.php': 'x.x.x', 'notes.md': 'x.x.x'}).status, 0);
+	for (const [name, content] of [['changelog/fix', 'Fix'], ['a.php', '@since x.x.x']]) {
+		const run = check({[name]: content});
+		assert.equal(run.status, 1);
+		assert.match(run.stdout, new RegExp(`${name}\n::error::.+ Press Prepare release for 1\\.2\\.3 again`));
+		check({[name]: null});
+	}
+});
+
+function preparePatch(t, {changelog = '= 1.2.3 - 2026-12-30 =\n* Fix - One.\n\n= 1.2.2 - 2026-11-01 =\n* Fix - Old.\n', trunkChangelog = '= 1.2.2 - 2026-11-01 =\n* Fix - Old.\n', attributes = '', env = {}} = {}) {
+	const {cwd, git, commitFiles} = plugin(t);
+	const base = commitFiles({'changelog/fix-one': 'Significance: patch\nType: fix\n\nOne.\n', 'changelog.txt': trunkChangelog, '.gitattributes': attributes});
 	rmSync(join(cwd, 'changelog/fix-one'));
 	writeFileSync(join(cwd, 'changelog.txt'), changelog);
 	const committed = runStep(t, start, 'Commit the release changes', {cwd, env: {VERSION: '1.2.3'}});
 	assert.equal(committed.status, 0, committed.stderr);
-	const run = runStep(t, start, 'Prepare the release patch', {cwd, env: {GITHUB_SHA: base, VERSION: '1.2.3', WP_VERSION: '', WC_VERSION: '11.4', ...env}});
+	const run = runStep(t, start, 'Prepare the release patch', {cwd, env: {GITHUB_SHA: commit, BASE_REF: 'refs/heads/release/1.2', BASE_SHA: base, VERSION: '1.2.3', WP_VERSION: '', WC_VERSION: '11.4', ...env}});
 	return {...run, base, git};
 }
 
-test('the release patch turns the dispatched commit into the release commit', t => {
+test('the release patch turns its base into the release commit', t => {
 	const {status, stdout, stderr, outputs, base, git} = preparePatch(t);
 	assert.equal(status, 0, stdout + stderr);
 	assert.deepEqual(readdirSync(outputs.dir).sort(), ['release.json', 'release.patch']);
-	const {version, base_sha, changelog} = JSON.parse(readFileSync(join(outputs.dir, 'release.json'), 'utf8'));
-	assert.deepEqual({version, base_sha, changelog}, {version: '1.2.3', base_sha: base, changelog: '* Fix - One.'});
+	assert.deepEqual(JSON.parse(readFileSync(join(outputs.dir, 'release.json'), 'utf8')), {
+		version: '1.2.3', base_sha: base, base_ref: 'refs/heads/release/1.2', workflow_sha: commit, wp_version: '', wc_version: '11.4', changelog: '* Fix - One.',
+	});
 	const tree = git('rev-parse', 'HEAD^{tree}');
 	git('checkout', '--quiet', base);
 	git('apply', '--index', join(outputs.dir, 'release.patch'));
@@ -310,11 +534,25 @@ test('the release patch is text and keeps a missing final newline, as central re
 	assert.match(git('diff', '--text', 'HEAD~1', 'HEAD', '--', 'changelog.txt'), /^ \* Fix - Old\.\n\\ No newline at end of file$/m);
 });
 
+for (const [label, version, RESTORE, changelog] of [
+	['the version is already prepared', '1.2.3', 'false', '* Fix - One.'],
+	['central has to restore the line first', '1.2.4', 'true', ''],
+]) test(`the release patch is empty when ${label}`, t => {
+	const {cwd, git, commitFiles} = plugin(t);
+	const base = commitFiles({'changelog.txt': '= 1.2.3 - 2026-12-30 =\n* Fix - One.\n'});
+	assert.equal(runStep(t, start, 'Commit the release changes', {cwd, env: {VERSION: version}}).status, 0);
+	const run = runStep(t, start, 'Prepare the release patch', {cwd, env: {GITHUB_SHA: commit, BASE_REF: 'refs/heads/release/1.2', BASE_SHA: base, VERSION: version, RESTORE, WP_VERSION: '', WC_VERSION: ''}});
+	assert.equal(run.status, 0, run.stdout + run.stderr);
+	assert.equal(readFileSync(join(run.outputs.dir, 'release.patch'), 'utf8'), '');
+	assert.equal(JSON.parse(readFileSync(join(run.outputs.dir, 'release.json'), 'utf8')).changelog, changelog);
+	assert.equal(git('rev-parse', 'HEAD~1'), base);
+});
+
 test('no release patch without a changelog section or on another base', t => {
 	const noSection = preparePatch(t, {changelog: '= 1.2.2 - 2026-11-01 =\n* Fix - Older.\n'});
 	assert.equal(noSection.status, 1);
 	assert.match(noSection.stdout, /::error::changelog.txt has no entries/);
-	const otherBase = preparePatch(t, {env: {GITHUB_SHA: commit}});
+	const otherBase = preparePatch(t, {env: {BASE_SHA: commit}});
 	assert.equal(otherBase.status, 1);
-	assert.match(otherBase.stdout, /::error::The release commit must sit on the dispatched commit/);
+	assert.match(otherBase.stdout, /::error::The release commit must sit on a{40}/);
 });

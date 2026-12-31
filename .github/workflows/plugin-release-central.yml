@@ -4,12 +4,16 @@ name: Publish release (central deploy)
 # release contract, and the central-deploy counterpart of plugin-release.yml. Central checks what
 # this run hands over (the release-candidate artifact name, the `Release (<commit> <sha256>)` job
 # and the GitHub release), never that this workflow ran: change those outputs only with the
-# contract. It resolves the one ready release pull request and pins its commit, runs the plugin's
-# checks on it, builds the production ZIP once, verifies it with Plugin Check and E2E, and creates
-# the GitHub release. It stops there: the central release workflow deploys that archive, then closes
-# the release pull request without merging it and closes the milestone. The caller keeps the
+# contract. It pins the approved commit, runs the plugin's checks on it, builds the production ZIP
+# once, verifies it with Plugin Check and E2E, and creates the GitHub release. It stops there: the
+# central release workflow deploys that archive and finishes the release. The caller has a `version`
 # workflow_dispatch input, runs from trunk and holds the concurrency group. It forwards no secrets;
 # don't use `secrets: inherit`.
+#
+# Every version of a line is released from its one release/X.Y branch. X.Y.0 is approved on the open
+# release PR into trunk, which is never merged. A patch is approved on its preparation PR into
+# release/X.Y, and the commit that PR landed as is the release (check_patch_release.sh).
+#
 # Its jobs repeat plugin-release.yml's up to the GitHub release: until that workflow is removed,
 # apply changes to both. A failed run can't be rerun: central accepts only a run's first attempt.
 #
@@ -28,13 +32,13 @@ name: Publish release (central deploy)
 #       statuses: read
 #     uses: woocommerce/.github/.github/workflows/plugin-release-central.yml@<commit SHA>
 #     with:
-#       branch: ${{ inputs.branch }}
+#       version: ${{ inputs.version }}
 
 on:
   workflow_call:
     inputs:
-      # The release branch, release/X.Y.Z.
-      branch:
+      # Release version (X.Y.Z).
+      version:
         type: string
         required: true
 
@@ -71,21 +75,28 @@ jobs:
               id: candidate
               env:
                 GH_TOKEN: ${{ github.token }}
-                RELEASE_BRANCH: ${{ inputs.branch }}
+                RELEASE_VERSION: ${{ inputs.version }}
                 RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
               run: |
                 if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
                   echo "::error::Central refuses a build that was rerun. Press Build and tag again in Releases V2."
                   exit 1
                 fi
-                if [[ "$GITHUB_REF" != refs/heads/trunk || ! "$RELEASE_BRANCH" =~ ^release/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                  echo "::error::Run this workflow from trunk with a release/X.Y.Z branch."
+                if [[ "$GITHUB_REF" != refs/heads/trunk || ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                  echo "::error::Run this workflow from trunk with an X.Y.Z version."
                   exit 1
                 fi
+                echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
 
+                if [[ "$RELEASE_VERSION" != *.0 ]]; then
+                  bash "$RELEASE_TOOLS/check_patch_release.sh" "$RELEASE_VERSION"
+                  exit
+                fi
+
+                branch=release/${RELEASE_VERSION%.*}
                 pr=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
-                  -f state=open -f base=trunk -f "head=${GITHUB_REPOSITORY_OWNER}:$RELEASE_BRANCH" |
-                  jq -e --arg repo "$GITHUB_REPOSITORY" --arg ref "$RELEASE_BRANCH" \
+                  -f state=open -f base=trunk -f "head=${GITHUB_REPOSITORY_OWNER}:$branch" |
+                  jq -e --arg repo "$GITHUB_REPOSITORY" --arg ref "$branch" \
                     '[.[] | select(.head.repo.full_name == $repo and .head.ref == $ref and .draft == false)] |
                      if length == 1 then .[0] else error("Expected one open release PR") end')
                 sha=$(jq -er '.head.sha | select(test("^[a-f0-9]{40}$"))' <<< "$pr")
@@ -96,9 +107,7 @@ jobs:
                 {
                   echo "commit=$sha"
                   echo "pull-request=$pr_number"
-                  echo "version=${RELEASE_BRANCH#release/}"
                 } >> "$GITHUB_OUTPUT"
-                echo "Publishing \`$RELEASE_BRANCH\` at \`$sha\`." >> "$GITHUB_STEP_SUMMARY"
 
             - name: Checkout trunk metadata
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,7 +134,25 @@ jobs:
                 RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
                 RELEASE_VERSION: ${{ steps.candidate.outputs.version }}
                 CONFIG_READER: ${{ steps.config.outputs.reader }}
-              run: bash "$RELEASE_TOOLS/check_versions.sh"
+              run: |
+                echo "Releasing $RELEASE_VERSION from \`$(git rev-parse HEAD)\`." >> "$GITHUB_STEP_SUMMARY"
+                bash "$RELEASE_TOOLS/check_versions.sh"
+
+            # A backport brings its change file and x.x.x along, and only a preparation turns them into
+            # changelog entries and the version. Any that are left were merged after it.
+            - name: Check that everything was prepared
+              working-directory: release-candidate
+              env:
+                RELEASE_VERSION: ${{ steps.candidate.outputs.version }}
+              run: |
+                git ls-files -- changelog ':!changelog/.*' > "$RUNNER_TEMP/unprepared"
+                git grep -lF x.x.x -- '*.php' '*.js' '*.json' '*.txt' '*.css' '*.scss' \
+                  ':!package.json' ':!readme.txt' ':!changelog.txt' ':!tests' >> "$RUNNER_TEMP/unprepared" || [[ $? == 1 ]]
+                if [[ -s "$RUNNER_TEMP/unprepared" ]]; then
+                  cat "$RUNNER_TEMP/unprepared"
+                  echo "::error::These files changed after $RELEASE_VERSION was prepared. Press Prepare release for $RELEASE_VERSION again in Releases V2."
+                  exit 1
+                fi
 
             - name: Read release candidate E2E dependencies
               id: e2e-config
@@ -168,7 +195,7 @@ jobs:
         with:
           checkout-ref: ${{ needs.check-versions.outputs.commit }}
           # Named after the commit it built, so the central workflow can find this run for the approved
-          # PR head.
+          # commit.
           artifact-name: release-candidate-${{ needs.check-versions.outputs.commit }}-${{ github.run_attempt }}
 
     # E2E's private plugins, from the broker. Waits for the build, so they can't reach the release ZIP.
@@ -313,13 +340,18 @@ jobs:
                 test -s "$RELEASE_ARCHIVE"
                 jq -e --arg version "$RELEASE_VERSION" '.version == $version' package.json > /dev/null
 
-            # The checks took a while. Central refuses a release of any commit but the approved head.
+            # The checks took a while. Central refuses a release of any commit but the approved one.
             - name: Check the release PR again
               env:
                 GH_TOKEN: ${{ github.token }}
                 RELEASE_PR: ${{ needs.check-versions.outputs.pull-request }}
                 RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
-              run: bash "$RELEASE_TOOLS/check_release_pr.sh" "$RELEASE_PR" "$GH_RELEASE_COMMIT"
+              run: |
+                if [[ "$RELEASE_VERSION" == *.0 ]]; then
+                  bash "$RELEASE_TOOLS/check_release_pr.sh" "$RELEASE_PR" "$GH_RELEASE_COMMIT"
+                else
+                  bash "$RELEASE_TOOLS/check_patch_release.sh" "$RELEASE_VERSION" "$GH_RELEASE_COMMIT"
+                fi
 
             # release.sh completes a release that already exists, such as a draft. Central deploys only
             # a release and ZIP that a workflow created.
@@ -350,4 +382,4 @@ jobs:
 
             - name: Hand over to the central release workflow
               run: |
-                echo "Released \`${RELEASE_ARCHIVE}\` for ${RELEASE_VERSION} (SHA-256 \`${CANDIDATE_SHA256}\`). The central release workflow deploys it, then closes the release PR without merging it and closes the milestone." >> "$GITHUB_STEP_SUMMARY"
+                echo "Released \`${RELEASE_ARCHIVE}\` for ${RELEASE_VERSION} (SHA-256 \`${CANDIDATE_SHA256}\`). The central release workflow deploys it and finishes the release." >> "$GITHUB_STEP_SUMMARY"

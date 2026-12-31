@@ -160,6 +160,41 @@ PRs restore pnpm, Composer, and Playwright caches. Eligible scheduled and trunk 
 
 QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks, which the run summary marks as **submitted** after a successful enqueue. Activation, Woo API, Woo E2E, and API fuzz still report completed results.
 
+## Backports to release branches
+
+Some plugins land every fix on trunk first, then backport it with a PR into `release/X.Y.Z`. [Release backport check](.github/workflows/check-release-backport.yml) passes a backport PR only when its result is what its trunk commits produce on that release branch. It doesn't run any of the plugin's code.
+
+### Making a backport
+
+1. Merge the fix to trunk.
+2. Create a branch from `release/X.Y.Z` and run `git cherry-pick -x <commit>` for the commit the trunk PR landed as. For a merge commit, add `-m 1`. Pick several in the order they landed.
+3. Do for the new changes what the release preparation did for the others. Keep each new file in `changelog/` and add its line to the version's section of `changelog.txt`, and of `readme.txt` if it has that section. Replace `x.x.x` with the version. If you know that you'll backport a fix, write the version on trunk instead of `x.x.x`. Otherwise the release PR conflicts with trunk.
+4. Open a PR into `release/X.Y.Z`. To pick up later changes to the release branch, update the PR from that branch, never from trunk.
+
+The `(cherry picked from commit …)` lines only tell the check which commits to compare. It then checks that each one landed on trunk after the release branch was cut, applies them to the release branch itself, and compares every file and file mode with the PR. A missing change fails as an extra one does.
+
+A trunk commit that conflicts with the release branch fails, even if the PR resolves the conflict. So does a PR that needs a different change on the release branch. Someone has to decide: backport what the fix builds on too, leave it for the next version, or have someone who can bypass the ruleset merge it. No label or comment makes the check pass.
+
+### Requiring the check
+
+Don't require this check by its name. Any workflow on the PR's own branch can report a check with the same name. An organization ruleset can require the workflow file itself, from this repository at a fixed commit, so a PR can't change what runs. An organization owner has to create it. Nothing enforces the check until then.
+
+Target the plugin repositories and the branch pattern `refs/heads/release/*`, with these rules:
+
+- **Require workflows to pass before merging**: `.github/workflows/check-release-backport.yml` from `woocommerce/.github`, pinned to a reviewed commit SHA. Select **Do not require workflows on creation**, or Start release can't create the branch.
+- **Require a pull request before merging**. The check doesn't look at approvals, so set the number the plugin needs here.
+- **Block force pushes** and **Restrict deletions**. The release branch stays after the release.
+- As few bypass actors as possible. Whoever is on the list can skip the check.
+
+Try the ruleset on one repository first. Confirm that Start release can still create the branch, that a direct push is refused, that a correct backport passes and that one with an extra change can't merge. To change the check, land it here and then update the pinned SHA.
+
+The check has these limits:
+
+- GitHub doesn't start it for PRs opened with a workflow's `GITHUB_TOKEN`, for PRs that were open before the ruleset, or when a PR's base branch changes. Push a commit, or close and reopen the PR.
+- A PR moved from one release branch to another keeps the result from the first one. Close and reopen it before merging.
+- GitHub doesn't run it again when the release branch moves. Update the PR from the release branch if another backport merged after the check passed.
+- It accepts a commit that was reverted on trunk later. Reviewers have to catch that.
+
 ## When Dependabot cannot update a plugin dependency
 
 In the affected plugin repository, use the following steps for pnpm and Composer dependencies. For `security_update_not_possible`, compare the affected manifest and version range in the alert with the current default branch's lockfile and any open or merged updates. If the affected version is gone, check the exact manifest path and the latest scan before repeating the update. The [Dependency advisories check](.github/workflows/plugin-audit.yml) reports open high or critical alerts. For a dismissed alert, verify that the recorded reason still applies to the dependency and how the plugin uses it.

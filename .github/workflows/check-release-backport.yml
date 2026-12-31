@@ -1,0 +1,176 @@
+# Checks that a PR into release/X.Y.Z holds only changes that already landed on trunk. Require it with an
+# organization ruleset, not by its check name: see "Backports to release branches" in the README.
+name: Release backport check
+
+on:
+  # Ruleset runs ignore this filter. It stops ordinary runs in this repository.
+  pull_request:
+    branches-ignore: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Backport matches trunk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # trunk, not the PR. Nothing here runs the repository's code. The next step fetches the PR as data.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/trunk
+          fetch-depth: 0
+
+      # Everything is in this file, so the commit pinned in the ruleset covers all of it.
+      - name: Replay the trunk commits on the release branch
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          def fail(message):
+              for char, code in (("%", "%25"), ("\r", "%0D"), ("\n", "%0A")):
+                  message = message.replace(char, code)
+              print(f"::error::{message}")
+              raise SystemExit(1)
+
+          def git(*args, data=None, allowed=(0,), env=None):
+              run = subprocess.run(["git", *args], input=data, stdout=subprocess.PIPE, env={**os.environ, **(env or {})})
+              if run.returncode not in allowed:
+                  fail(f"git {args[0]} failed, so this backport can't be checked.")
+              return run
+
+          def text(*args, **options):
+              return git(*args, **options).stdout.decode(errors="replace").strip()
+
+          def changes(old, new):
+              """Yields (status, mode, blob, path) for each file that differs between two trees."""
+              fields = git("diff-tree", "-r", "-z", "--no-renames", old, new).stdout.split(b"\0")[:-1]
+              for info, path in zip(fields[::2], fields[1::2]):
+                  _, mode, _, blob, status = info.decode().split(" ")
+                  yield status, mode, blob, os.fsdecode(path)
+
+          def blobs(tree, path):
+              """The file's content as a list of one, or an empty list when the tree doesn't have it."""
+              listed = git("ls-tree", "-z", tree, "--", path).stdout
+              return [git("cat-file", "blob", listed.split()[2].decode()).stdout] if listed else []
+
+          def merge(base, ours, theirs, conflict):
+              """The tree git gets from applying base..theirs to ours."""
+              run = git("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
+                        *([f"--merge-base={base}"] if base else []), ours, theirs, allowed=(0, 1))
+              tree, *paths = run.stdout.decode(errors="replace").rstrip("\0").split("\0")
+              if run.returncode:
+                  fail(f"{conflict} Conflicts: {', '.join(paths)}.")
+              return tree
+
+          def names(paths):
+              return ", ".join(sorted(paths)[:20]) + (", ..." if len(paths) > 20 else "")
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as event:
+              pr = json.load(event)["pull_request"]
+          release, head = pr["base"]["ref"], pr["head"]["sha"]
+          matched = re.fullmatch(r"release/([0-9]+\.[0-9]+\.[0-9]+)", release)
+          if not matched or not re.fullmatch(r"[0-9a-f]{40}", head):
+              fail("This check is for pull requests into a release/X.Y.Z branch.")
+          version = matched[1]
+
+          git("fetch", "--quiet", "--no-tags", "origin", "+refs/heads/trunk:refs/check/trunk",
+              f"+refs/heads/{release}:refs/check/release", f"+refs/pull/{pr['number']}/head:refs/check/head")
+          trunk, base = text("rev-parse", "refs/check/trunk"), text("rev-parse", "refs/check/release")
+          if text("rev-parse", "refs/check/head") != head:
+              fail("The pull request changed since this run started. Its latest commit has its own run.")
+
+          commits = text("rev-list", "--reverse", "--topo-order", head, f"^{base}").split()
+          if commits != text("rev-list", "--reverse", "--topo-order", head, f"^{base}", f"^{trunk}").split():
+              fail(f"This branch contains trunk's own history. Start it from {release} and cherry-pick the trunk commits.")
+
+          # The -x lines only say which commits to replay. What counts is that they are on trunk and that
+          # replaying them gives this pull request's result.
+          picks = []
+          for commit in commits:
+              named = re.findall(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", text("show", "-s", "--format=%B", commit), re.M)
+              if named and named[-1] not in picks:
+                  picks.append(named[-1])
+          if not picks:
+              fail("No commit here names a trunk commit. Land the change on trunk first, then use git cherry-pick -x.")
+
+          # Each commit in trunk's first-parent history is one landed pull request.
+          landed = set(text("rev-list", "--first-parent", trunk, f"^{base}").split())
+          for pick in picks:
+              if pick not in landed:
+                  fail(f"{pick} isn't a commit that landed on trunk after {release} was cut. Name the commit that its trunk pull request landed as.")
+
+          person = {f"GIT_{role}_{field}": value for role in ("AUTHOR", "COMMITTER")
+                    for field, value in (("NAME", "check"), ("EMAIL", "check@localhost"))}
+          current = base
+          for pick in picks:
+              tree = merge(f"{pick}^1", current, pick,
+                           f"{pick} doesn't apply cleanly to {release}, so this can't be checked as the same change. Backport what it builds on first, or ask the release lead to decide.")
+              if tree == text("rev-parse", f"{current}^{{tree}}"):
+                  fail(f"{pick} changes nothing on {release}. It may already be there.")
+              current = text("commit-tree", tree, "-p", current, "-m", pick, env=person)
+          replayed = text("rev-parse", f"{current}^{{tree}}")
+
+          # Start release prepared the rest of the branch: x.x.x became the version (update_version.sh), and
+          # changelog/ was compiled. The backport has to do the same for what it adds.
+          placeholders, notes = {}, []
+          for status, mode, blob, path in changes(base, replayed):
+              if path.startswith("changelog/") and not path.startswith("changelog/."):
+                  if status != "A":
+                      fail(f"{path} is already part of {version}'s changelog and these commits change it. Ask the release lead to decide.")
+                  headers, _, body = git("cat-file", "blob", blob).stdout.decode(errors="replace").strip().partition("\n\n")
+                  body, kind = body.strip(), re.search(r"^Type: *(\S+)$", headers, re.M)
+                  if not body:
+                      continue
+                  config = json.loads((blobs(base, "composer.json") or [b"{}"])[0])
+                  label = config.get("extra", {}).get("changelogger", {}).get("types", {}).get(kind[1]) if kind else None
+                  if not label or "\n" in body:
+                      fail(f"Can't tell which changelog line {path} becomes. Ask the release lead to decide.")
+                  notes.append(f"* {label} - {body}")
+              elif (status != "D" and mode.startswith("100") and re.search(r"\.(php|js|json|txt|css|scss)$", path)
+                    and path not in ("package.json", "readme.txt", "changelog.txt") and not path.startswith("tests/")):
+                  content = git("cat-file", "blob", blob).stdout
+                  if b"x.x.x" in content:
+                      new = text("hash-object", "-w", "--stdin", data=content.replace(b"x.x.x", version.encode()))
+                      placeholders[path] = blob, f"{mode} {new}\t{path}\0"
+
+          index = {"GIT_INDEX_FILE": os.path.join(os.environ["RUNNER_TEMP"], "backport-index")}
+          git("read-tree", replayed, env=index)
+          git("update-index", "-z", "--index-info", data=os.fsencode("".join(entry for _, entry in placeholders.values())), env=index)
+          expected = text("write-tree", env=index)
+          actual = merge(None, base, head, f"This pull request conflicts with {release}.")
+
+          def without_notes(content, path):
+              """The file minus one line for each of notes in the version's section. Fails if one isn't there."""
+              lines = content.split(b"\n")
+              start = next((n for n, line in enumerate(lines) if line.startswith(f"= {version} - ".encode())), None)
+              if start is None:
+                  return None
+              for note in notes:
+                  end = next((n for n in range(start + 1, len(lines)) if lines[n].startswith(b"=")), len(lines))
+                  if note.encode() not in lines[start:end]:
+                      fail(f"Add this line to {version}'s section of {path}: {note}")
+                  del lines[lines.index(note.encode(), start, end)]
+              return b"\n".join(lines)
+
+          different = {path: blob for _, _, blob, path in changes(expected, actual)}
+          for path in ("changelog.txt", "readme.txt") if notes else ():
+              wanted, found = blobs(expected, path), blobs(actual, path)
+              rest = without_notes(found[0], path) if found else None
+              if rest is None and path == "changelog.txt":
+                  fail(f"changelog.txt has no section for {version}.")
+              if rest is not None and [rest] == wanted and not any(
+                      status != "M" for status, _, _, name in changes(expected, actual) if name == path):
+                  different.pop(path, None)
+
+          unreplaced = [path for path, blob in different.items() if path in placeholders and placeholders[path][0] == blob]
+          if unreplaced:
+              fail(f"Replace x.x.x with {version} in: {names(unreplaced)}.")
+          if different:
+              fail(f"These files don't match what the trunk commits change: {names(different)}. "
+                   "Remove anything extra. If it belongs in the release, land it on trunk first.")
+          print(f"This pull request is exactly {', '.join(picks)} on {release}.")

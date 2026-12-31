@@ -82,6 +82,8 @@ jobs:
         run: node --test tests/test-runner.cjs
       - name: Test QIT version reporting
         run: python3 tests/qit-runtime-versions.py
+      - name: Test the release backport check
+        run: python3 tests/check-release-backport.py
       - name: Test Cron downloads and QIT diagnostics
         run: bash tests/cron-failures.sh
       - name: Test trunk CI

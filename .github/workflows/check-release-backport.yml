@@ -135,7 +135,9 @@ jobs:
               """Splits a changelog's lines into the version's entries, if it comes first, and all the other lines."""
               # A readme.txt can have headings like these for its questions.
               top = next((n for n, line in enumerate(content) if line.startswith(b"== Changelog ==")), 0)
-              start = next((n for n, line in enumerate(content) if n >= top and line.startswith(b"= ")), len(content))
+              # The next section, such as Upgrade Notice, can have them too.
+              below = next((n for n, line in enumerate(content) if top and n > top and line.startswith(b"==")), len(content))
+              start = next((n for n, line in enumerate(content) if top <= n < below and line.startswith(b"= ")), len(content))
               entries = None
               if re.match(rb"= %s - \d{4}-\d\d-\d\d =$" % re.escape(version.encode()), b"".join(content[start:start + 1])):
                   end = next((n for n, line in enumerate(content) if n > start and line[:1] in (b"", b"=")), len(content))
@@ -204,7 +206,7 @@ jobs:
                       content = re.sub(rb"(?m)^( *\* Version: )%s" % re.escape(old.encode()), rb"\g<1>" + version.encode(), content)
                   for file, pattern in strings:
                       if file == path:
-                          was, now = (pattern.lstrip("^").replace("%s", name, 1).encode() for name in (old, version))
+                          was, now = (pattern.removeprefix("^").replace("%s", name, 1).encode() for name in (old, version))
                           content = b"\n".join(line.replace(was, now, 1) if line.startswith(was) or pattern[0] != "^" else line
                                                for line in content.split(b"\n"))
                   return prepared(path, content, version)
@@ -220,9 +222,12 @@ jobs:
               # update_version.sh leaves a string alone that isn't at the old version. Read them like check_versions.sh.
               if settings(head, "package.json").get("version") != version:
                   different.add("package.json")
-              for file, pattern in [(main, "* Version: %s"), *strings[1:]]:
-                  start, _, end = pattern.lstrip("^").encode().partition(b"%s")
-                  found = [line.partition(start)[2] for line in lines(head, file) if (line.startswith(start) if pattern[0] == "^" else start in line)]
+              for file, name, number_at in ((main, rb"\* *Version", rb"[^0-9.]*([0-9.]*)"), ("readme.txt", rb"Stable tag", rb"[^0-9.]*([0-9.]*[-dev]*)")):
+                  if [re.match(number_at, line)[1] for line in lines(head, file) if re.search(name, line)] != [version.encode()]:
+                      different.add(file)
+              for file, pattern in strings[2:]:
+                  start, _, end = pattern.removeprefix("^").encode().partition(b"%s")
+                  found = [line[line.index(start) + len(start):] for line in lines(head, file) if (line.startswith(start) if pattern[0] == "^" else start in line)]
                   found = [re.split(re.escape(end) or rb"\s", rest, maxsplit=1)[0] for rest in found if end in rest]
                   if found[:1] != [version.encode()]:
                       different.add(file)

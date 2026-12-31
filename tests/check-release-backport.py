@@ -407,6 +407,30 @@ class BackportTest(unittest.TestCase):
             self.prepare("1.2.0", {**same, "changelog.txt": replace(RELEASED, ENTRY + RELEASED), "readme.txt": synced})
             self.assertAccepted() if accepted else self.assertRejected("what preparing 1.2.0 changes: readme.txt")
 
+    def test_version_strings_like_the_release_scripts_read_them(self):
+        self.git("switch", "--quiet", self.base)
+        self.commit({"package.json": replace('"versionPatterns": [', '"versionPatterns": [{"file": "VERSION", "pattern": "^%s"}, {"file": "plugin.php", "pattern": "* Version:  %s"}, '),
+                     "VERSION": "1.2.0\n", "plugin.php": replace("Version: ", "Version:  "), "changelog/fix-a": change_file("Fixed a.")})
+        self.prepare(files={"VERSION": "1.2.1\n"})
+        self.assertAccepted()
+        self.prepare()
+        self.assertRejected("what preparing 1.2.1 changes: VERSION.")
+        self.git("switch", "--quiet", self.base)
+        self.commit({"plugin.php": lambda text: text + " * Version: 1.1.7\n"})
+        self.prepare(files={"VERSION": "1.2.1\n"})
+        self.assertRejected("what preparing 1.2.1 changes: plugin.php.")
+
+    def test_an_upgrade_notice_for_the_version(self):
+        notice = "== Upgrade Notice ==\n\n= 1.2.1 - 2026-02-01 =\nBack up first.\n"
+        self.git("switch", "--quiet", self.base)
+        self.commit({"readme.txt": lambda text: text[:text.index("= 1.2.0 -")] + notice, "changelog/fix-a": change_file("Fixed a.")})
+        section = f"= 1.2.1 - 2026-02-02 =\n{ENTRY}\n"
+        synced = lambda text: text.replace("tag: 1.2.0", "tag: 1.2.1").replace("== Upgrade", f"{section}== Upgrade")
+        self.prepare(files={"readme.txt": synced})
+        self.assertAccepted()
+        self.prepare(files={"readme.txt": lambda text: synced(text).replace(section, "").replace("Back up first.\n", ENTRY)})
+        self.assertRejected("doesn't list the same changes")
+
     def test_paths_that_start_with_a_dot(self):
         self.git("switch", "--quiet", self.base)
         self.commit({"package.json": lambda text: text.replace("src/version.php", "./src/version.php").replace('"woo": {', '"woo": {"mainFile": "./plugin.php", '),

@@ -60,7 +60,7 @@ const prResponses = ({reviews = [review(1, 'APPROVED')], view = {}, checks = [],
 	'pulls/7/reviews': reviews,
 	'api --method GET repos/woocommerce/example/pulls': pulls,
 	'pr checks 7': checks,
-	'pr view 7': {state: 'OPEN', headRefOid: commit, mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', ...view},
+	'pr view 7': {state: 'OPEN', isDraft: false, baseRefName: 'trunk', headRefOid: commit, mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', ...view},
 });
 const resolve = (t, {env = {}, ...pr} = {}) => runStep(t, release, 'Resolve release PR and commit', {
 	env: {RELEASE_BRANCH: 'release/1.2.3', ...env},
@@ -105,9 +105,29 @@ for (const [label, options] of [
 test('the release job checks the PR again before it releases', t => {
 	const check = pr => runStep(t, release, 'Check the release PR again', {env: {RELEASE_PR: '7', GH_RELEASE_COMMIT: commit}, responses: prResponses(pr)}).status;
 	assert.equal(check(), 0);
-	assert.equal(check({view: {headRefOid: 'c'.repeat(40)}}), 1);
+	assert.equal(check({view: {mergeStateStatus: 'UNSTABLE'}}), 0);
+	for (const view of [{headRefOid: 'c'.repeat(40)}, {baseRefName: 'develop'}, {isDraft: true}, {state: 'CLOSED'}]) {
+		assert.equal(check({view}), 1, JSON.stringify(view));
+	}
 	assert.equal(check({reviews: [review(1, 'APPROVED'), review(1, 'DISMISSED', commit, 2)]}), 1);
 	assert.match(job('release'), /name: Check the release PR again\n[\s\S]+name: Release\n/);
+});
+
+test('an existing release is completed only when a workflow created it and its ZIP', t => {
+	const bot = {login: 'github-actions[bot]'};
+	const person = {login: 'someone'};
+	const existing = (author, uploader, tag_name = '1.2.3') => [{tag_name, author, assets: uploader ? [{name: 'example.zip', uploader}] : []}];
+	const check = releases => runStep(t, release, 'Check who created an existing release', {
+		env: {RELEASE_VERSION: '1.2.3', RELEASE_ARCHIVE: 'example.zip'},
+		responses: {'repos/woocommerce/example/releases': releases},
+	}).status;
+	for (const releases of [[], existing(bot), existing(bot, bot), existing(person, person, '1.2.2')]) {
+		assert.equal(check(releases), 0, JSON.stringify(releases));
+	}
+	for (const releases of [existing(person), existing(bot, person), 'fail']) {
+		assert.equal(check(releases), 1, JSON.stringify(releases));
+	}
+	assert.match(job('release'), /name: Check who created an existing release\n[\s\S]+name: Release\n/);
 });
 
 // The step uses GNU mv.
@@ -177,6 +197,7 @@ test('E2E runs without private plugins only when the candidate needs none', () =
 });
 
 test('Plugin Check runs for a plugin without JavaScript lint, and a release needs it', () => {
+	assert.equal(runs('build_project', {results: {'js-lint': 'skipped'}}), true);
 	assert.equal(runs('check-release-archive', {results: {'js-lint': 'skipped'}}), true);
 	assert.equal(runs('check-release-archive', {pluginCheck: false}), false);
 	assert.equal(runs('release', {results: {'check-release-archive': 'skipped'}}), false);

@@ -410,7 +410,7 @@ class BackportTest(unittest.TestCase):
     def test_version_strings_like_the_release_scripts_read_them(self):
         self.git("switch", "--quiet", self.base)
         self.commit({"package.json": replace('"versionPatterns": [', '"versionPatterns": [{"file": "VERSION", "pattern": "^%s"}, {"file": "plugin.php", "pattern": "* Version:  %s"}, '),
-                     "VERSION": "1.2.0\n", "plugin.php": replace("Version: ", "Version:  "), "changelog/fix-a": change_file("Fixed a.")})
+                     "VERSION": "1.2.0\n", "plugin.php": lambda text: text.replace("Version: ", "Version:  ") + " * Version information\n", "changelog/fix-a": change_file("Fixed a.")})
         self.prepare(files={"VERSION": "1.2.1\n"})
         self.assertAccepted()
         self.prepare()

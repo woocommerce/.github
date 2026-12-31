@@ -196,7 +196,7 @@ The check trusts what is already on the release branch. Add a second ruleset for
 
 Check what else the plugin runs on PRs into release branches. `Validate @version Tag` has to skip `prepare/` branches, because it wants `x.x.x`, which a preparation replaces with the version. The [changelog check](actions/check-changelog/action.yml) wants a new change file, so central gives its preparation PRs the `no changelog` label.
 
-Try the ruleset on one repository first. Confirm that central can still create the branch, that nobody else can create one, that a direct push is refused, that **Rebase and merge** isn't offered, that a correct backport and a preparation pass, that one with an extra change can't merge, and that a commit that passed in one PR still needs its own run in a new PR into another release branch. To change the check, land it here and then update the pinned SHA.
+Try the ruleset on one repository first. Confirm that central can still create the branch, that nobody else can create one or rename a branch to one, that a direct push is refused, that **Rebase and merge** isn't offered, that a correct backport and a preparation pass, that one with an extra change can't merge, and that a commit that passed in one PR still needs its own run in a new PR into another release branch. To change the check, land it here and then update the pinned SHA.
 
 The check has these limits:
 

@@ -47,11 +47,11 @@ jobs:
               return git(*args, **options).stdout.decode(errors="replace").strip()
 
           def changes(old, new):
-              """Yields (status, mode, blob, path) for each file that differs between two trees."""
+              """Yields (status, mode, blob, path) for each file that differs between two trees. M keeps the mode."""
               fields = git("diff-tree", "-r", "-z", "--no-renames", old, new).stdout.split(b"\0")[:-1]
               for info, path in zip(fields[::2], fields[1::2]):
-                  _, mode, _, blob, status = info.decode().split(" ")
-                  yield status, mode, blob, os.fsdecode(path)
+                  old_mode, mode, _, blob, status = info.decode().split(" ")
+                  yield "T" if status == "M" and old_mode != f":{mode}" else status, mode, blob, os.fsdecode(path)
 
           def blobs(tree, path):
               """The file's content as a list of one, or an empty list when the tree doesn't have it."""
@@ -111,7 +111,10 @@ jobs:
               tree = merge(f"{pick}^1", current, pick,
                            f"{pick} doesn't apply cleanly to {release}, so this can't be checked as the same change. Backport what it builds on first, or ask the release lead to decide.")
               if tree == text("rev-parse", f"{current}^{{tree}}"):
-                  fail(f"{pick} changes nothing on {release}. It may already be there.")
+                  fail(f"{pick} changes nothing on {release}. If it's already there, drop it from this branch.")
+              for status, _, _, path in changes(f"{pick}^1", pick):
+                  if status == "D" and path.startswith("changelog/") and not blobs(current, path):
+                      fail(f"{pick} removes {path}, which is already in {version}'s changelog. Ask the release lead to decide.")
               current = text("commit-tree", tree, "-p", current, "-m", pick, env=person)
           replayed = text("rev-parse", f"{current}^{{tree}}")
 
@@ -123,14 +126,13 @@ jobs:
                   if status != "A":
                       fail(f"{path} is already part of {version}'s changelog and these commits change it. Ask the release lead to decide.")
                   headers, _, body = git("cat-file", "blob", blob).stdout.decode(errors="replace").strip().partition("\n\n")
-                  body, kind = body.strip(), re.search(r"^Type: *(\S+)$", headers, re.M)
-                  if not body:
-                      continue
+                  body, kind = body.strip(), re.search(r"^Type:[ \t]*(\S+)[ \t]*$", headers, re.M)
                   config = json.loads((blobs(base, "composer.json") or [b"{}"])[0])
                   label = config.get("extra", {}).get("changelogger", {}).get("types", {}).get(kind[1]) if kind else None
                   if not label or "\n" in body:
                       fail(f"Can't tell which changelog line {path} becomes. Ask the release lead to decide.")
-                  notes.append(f"* {label} - {body}")
+                  if body:
+                      notes.append(f"* {label} - {body}")
               elif (status != "D" and mode.startswith("100") and re.search(r"\.(php|js|json|txt|css|scss)$", path)
                     and path not in ("package.json", "readme.txt", "changelog.txt") and not path.startswith("tests/")):
                   content = git("cat-file", "blob", blob).stdout

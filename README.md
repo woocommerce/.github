@@ -162,13 +162,13 @@ QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks
 
 ## Backports to release branches
 
-Some plugins land every fix on trunk first, then backport it with a PR into `release/X.Y.Z`. [Release backport check](.github/workflows/check-release-backport.yml) passes a backport PR only when its result is what its trunk commits produce on that release branch. It doesn't run any of the plugin's code.
+This is for plugins whose release PR is never merged. After the release branch is cut, fixes land on trunk first and are then backported with a PR into `release/X.Y.Z`. [Release backport check](.github/workflows/check-release-backport.yml) passes a backport PR only when its result is what its trunk commits produce on that release branch. It doesn't run any of the plugin's code.
 
 ### Making a backport
 
 1. Merge the fix to trunk.
-2. Create a branch from `release/X.Y.Z` and run `git cherry-pick -x <commit>` for the commit the trunk PR landed as. For a merge commit, add `-m 1`. Pick several in the order they landed.
-3. Do for the new changes what the release preparation did for the others. Keep each new file in `changelog/` and add its line to the version's section of `changelog.txt`, and of `readme.txt` if it has that section. Replace `x.x.x` with the version. If you know that you'll backport a fix, write the version on trunk instead of `x.x.x`. Otherwise the release PR conflicts with trunk.
+2. Create a branch from `release/X.Y.Z` and run `git cherry-pick -x <commit>` for the commit the trunk PR landed as. For a merge commit, add `-m 1`. Pick several in the order they landed, and keep one commit for each: the check reads only the last `cherry picked from` line of a commit.
+3. Do for the new changes what the release preparation did for the others. Keep each new file in `changelog/` and add its line to the version's section of `changelog.txt`, and of `readme.txt` if it has that section. In the PHP, JS, JSON, TXT, CSS and SCSS files that you changed, except under `tests/`, replace `x.x.x` with the version.
 4. Open a PR into `release/X.Y.Z`. To pick up later changes to the release branch, update the PR from that branch, never from trunk.
 
 The `(cherry picked from commit …)` lines only tell the check which commits to compare. It then checks that each one landed on trunk after the release branch was cut, applies them to the release branch itself, and compares every file and file mode with the PR. A missing change fails as an extra one does.
@@ -179,19 +179,23 @@ A trunk commit that conflicts with the release branch fails, even if the PR reso
 
 Don't require this check by its name. Any workflow on the PR's own branch can report a check with the same name. An organization ruleset can require the workflow file itself, from this repository at a fixed commit, so a PR can't change what runs. An organization owner has to create it. Nothing enforces the check until then.
 
-Target the plugin repositories and the branch pattern `refs/heads/release/*`, with these rules:
+Target the plugin repositories and the branch pattern `release/*`, with these rules:
 
 - **Require workflows to pass before merging**: `.github/workflows/check-release-backport.yml` from `woocommerce/.github`, pinned to a reviewed commit SHA. Select **Do not require workflows on creation**, or Start release can't create the branch.
 - **Require a pull request before merging**. The check doesn't look at approvals, so set the number the plugin needs here.
 - **Block force pushes** and **Restrict deletions**. The release branch stays after the release.
-- As few bypass actors as possible. Whoever is on the list can skip the check.
+- As few bypass actors as possible. Whoever is on the list can skip the check. Someone on it has to delete the branch of an abandoned release before Start release can run again.
 
-Try the ruleset on one repository first. Confirm that Start release can still create the branch, that a direct push is refused, that a correct backport passes and that one with an extra change can't merge. To change the check, land it here and then update the pinned SHA.
+The check trusts what is already on the release branch. Add a second ruleset for the same branches with only **Restrict creations**, and let only the identity that Start release uses bypass it. Otherwise anyone with write access can create a release branch with changes that never landed on trunk. Keep the rulesets separate so that this identity can't skip the check.
+
+In the plugin's own workflows, make `Validate @version Tag` skip PRs into `release/` branches too. It wants `x.x.x`, which a backport replaces with the version.
+
+Try the ruleset on one repository first. Confirm that Start release can still create the branch, that nobody else can create one, that a direct push is refused, that a correct backport passes and that one with an extra change can't merge. To change the check, land it here and then update the pinned SHA.
 
 The check has these limits:
 
 - GitHub doesn't start it for PRs opened with a workflow's `GITHUB_TOKEN`, for PRs that were open before the ruleset, or when a PR's base branch changes. Push a commit, or close and reopen the PR.
-- A PR moved from one release branch to another keeps the result from the first one. Close and reopen it before merging.
+- A PR moved from one release branch to another keeps the result from the first one, so it can merge unchecked. Close and reopen it before merging.
 - GitHub doesn't run it again when the release branch moves. Update the PR from the release branch if another backport merged after the check passed.
 - It accepts a commit that was reverted on trunk later. Reviewers have to catch that.
 

@@ -240,6 +240,11 @@ class BackportTest(unittest.TestCase):
                 self.pick(landed, files={**added, **files})
                 self.assertRejected(reason)
 
+        self.pick(landed, files=added)
+        (self.repo / "changelog.txt").chmod(0o755)
+        self.commit({})
+        self.assertRejected("change: changelog.txt.")
+
     def test_a_readme_without_the_release_section(self):
         self.git("switch", "--quiet", self.base)
         self.commit({"readme.txt": "=== Plugin ===\n"})
@@ -252,6 +257,8 @@ class BackportTest(unittest.TestCase):
         self.assertAccepted()
         self.pick(self.land({"changelog/odd": change_file("Odd.", "other")}))
         self.assertRejected("which changelog line changelog/odd becomes")
+        self.pick(self.land({"changelog/crlf": change_file("Fixed a.").replace("\n", "\r\n")}))
+        self.assertRejected("which changelog line changelog/crlf becomes")
         self.pick(self.land({"changelog/long": change_file("One.\nTwo.")}))
         self.assertRejected("which changelog line changelog/long becomes")
 
@@ -260,6 +267,13 @@ class BackportTest(unittest.TestCase):
         self.release()
         self.pick(self.land({"changelog/fix-a": change_file("Fixed a and b.")}))
         self.assertRejected("changelog/fix-a is already part of 1.2.0's changelog")
+
+    def test_a_revert_of_a_change_in_the_release_changelog(self):
+        reverted = self.land({"src/a.php": edit(3), "changelog/start": None})
+        self.pick(reverted)
+        self.assertRejected("removes changelog/start, which is already in 1.2.0's changelog")
+        self.pick(reverted, files={name: replace(RELEASED, "") for name in ("changelog.txt", "readme.txt")})
+        self.assertRejected("removes changelog/start")
 
     def test_version_placeholders(self):
         since = "@since x.x.x"

@@ -118,23 +118,21 @@ jobs:
                 if [[ "$ref" == refs/tags/* ]]; then
                   restore=true
                 fi
-                if [[ "$ref" != refs/heads/trunk ]]; then
-                  current=$(git show "$sha:package.json" | jq -er '.version | strings') || fail "Could not read the version in package.json at $sha."
-                  if [[ -n "$last" ]] && ! git merge-base --is-ancestor "refs/tags/$last" "$sha"; then
-                    fail "$branch doesn't contain the last release, $last."
+                current=$(git show "$sha:package.json" | jq -er '.version | strings') || fail "Could not read the version in package.json at $sha."
+                if [[ -n "$last" ]] && ! git merge-base --is-ancestor "refs/tags/$last" "$sha"; then
+                  fail "$branch doesn't contain the last release, $last."
+                fi
+                # Before its first release, a line can have any version, like trunk.
+                if [[ "$restore" != true && ( -z "$last" || "$current" == "$VERSION" ) ]]; then
+                  # A plugin's first release finds none.
+                  heading=$(git show "$sha:changelog.txt" | grep -m 1 '^= ') || true
+                  if [[ "$heading" == "= $VERSION - "* ]]; then
+                    again=true
+                  elif [[ -n "$last" ]]; then
+                    fail "$branch is at $VERSION, but its changelog.txt doesn't start with $VERSION."
                   fi
-                  # Before its first release, a line can have any version: it has the one trunk had.
-                  if [[ "$restore" != true && ( -z "$last" || "$current" == "$VERSION" ) ]]; then
-                    # A plugin's first release finds none.
-                    heading=$(git show "$sha:changelog.txt" | grep -m 1 '^= ') || true
-                    if [[ "$heading" == "= $VERSION - "* ]]; then
-                      again=true
-                    elif [[ -n "$last" ]]; then
-                      fail "$branch is at $VERSION, but its changelog.txt doesn't start with $VERSION."
-                    fi
-                  elif [[ "$current" != "$last" ]]; then
-                    fail "$ref is at version $current, which isn't the last release of $line ($last). If $current was prepared but not released, prepare $current again."
-                  fi
+                elif [[ "$current" != "$last" ]]; then
+                  fail "$ref is at version $current, which isn't the last release of $line ($last). If $current was prepared but not released, prepare $current again."
                 fi
 
                 git checkout --quiet --detach "$sha"
@@ -180,6 +178,7 @@ jobs:
 
             - name: Read plugin metadata
               id: config
+              if: steps.base.outputs.restore != 'true'
               uses: $/actions/read-plugin-config
               with:
                 checkout: 'false'

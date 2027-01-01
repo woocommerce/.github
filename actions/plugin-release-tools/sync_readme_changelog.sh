@@ -29,8 +29,8 @@ if [[ -n $( awk -v heading="$HEADING" '/^==/ {inside = /^== Changelog ==/} insid
 	exit 0
 fi
 
-# The release's heading and entries, up to the blank line that ends them.
-ENTRY=$( awk -v heading="$HEADING" 'index($0, heading) == 1 {found=1} found && /^$/ {exit} found' changelog.txt )
+# The release's heading and entries, up to a blank line or the next version.
+ENTRY=$( awk -v heading="$HEADING" 'index($0, heading) == 1 {found=1; print; next} found && /^(=|$)/ {exit} found' changelog.txt )
 
 if [[ -z $ENTRY ]]; then
 	echo "No changelog.txt entry found for ${VERSION}."

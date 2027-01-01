@@ -352,8 +352,8 @@ function plugin(t) {
 
 test('a line starts on trunk, and everything later is built on the line', t => {
 	const {git, commitFiles, at, trunk, line, find} = plugin(t);
-	const builds = (version, outputs) => {
-		const run = find(version);
+	const builds = (version, outputs, env) => {
+		const run = find(version, env);
 		assert.equal(run.status, 0, run.stdout + run.stderr);
 		assert.deepEqual(run.outputs, outputs);
 		assert.equal(git('rev-parse', 'HEAD'), outputs.sha);
@@ -361,6 +361,9 @@ test('a line starts on trunk, and everything later is built on the line', t => {
 	git('tag', '1.1.4', trunk);
 	git('update-ref', 'refs/remotes/origin/release/1.2/fix', commitFiles(at('1.2.0')));
 	builds('1.2.0', {again: 'false', ref: 'refs/heads/trunk', restore: 'false', sha: trunk});
+	// Its changelog can list the version already.
+	const listed = commitFiles({...at('1.2.0'), 'package.json': '{"version": "1.2.0-dev"}'});
+	builds('1.2.0', {again: 'true', ref: 'refs/heads/trunk', restore: 'false', sha: listed}, {GITHUB_SHA: listed});
 
 	git('update-ref', '-d', 'refs/remotes/origin/release/1.2/fix');
 	const ref = 'refs/heads/release/1.2';
@@ -471,6 +474,7 @@ test('readme.txt gets the version\'s current entries once', t => {
 	const expected = `== Changelog ==\n\n= 1.2.3 - 2026-12-30 =\n${both}\n${old}`;
 	assert.equal(sync('', both), expected);
 	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n\n', both), expected);
+	assert.equal(sync('', both.trimEnd()), expected);
 	// Nothing follows a plugin's first version.
 	assert.equal(sync('= 1.2.3 - 2026-12-29 =\n* Fix - One.\n', both, ''), `== Changelog ==\n\n= 1.2.3 - 2026-12-30 =\n${both}`);
 	// The Upgrade Notice can have a heading like it.

@@ -254,11 +254,11 @@ Until the version is tagged, something merged into `release/X.Y` after the relea
 
 **Build and tag** refuses a version unless its release PR came from a bot, someone with write access approved it before it was merged, and exactly the approved content landed on the commit it was prepared on. Central also checks that its own app opened the PR. Every check that trunk's rulesets require must have passed on the release PR, so the workflows of those checks have to run on PRs into `release/**` too. **Build and tag** also refuses a version that still has a change file or an `x.x.x` to replace.
 
-Keep trunk at the next version with `-dev`, such as `1.3.0-dev`, and its stable tag at the last release. First pin [the checks that allow it](#requiring-the-check). When central cuts a branch for `X.Y.0`, it also opens a PR that moves trunk to `X.(Y+1).0-dev`. If trunk's version has no `-dev`, make that change by hand once. The version you enter in Releases V2 is the one that's released, whatever trunk says.
+Keep trunk at the next version with `-dev`, such as `1.3.0-dev`, and its stable tag at the last release. First pin [the checks that allow it](#requiring-the-check). When central prepares `X.Y.0`, it also opens a PR that moves trunk to `X.(Y+1).0-dev`. If trunk's version has no `-dev`, make that change by hand once. Write it only where **Prepare release** updates the version, so not in prose such as the plugin's README: central refuses a release if it finds it anywhere else. The version you enter in Releases V2 is the one that's released, whatever trunk says.
 
 A plugin's first release through central can be a patch. If there's no `release/X.Y`, because the line shipped before the plugin moved to central or because someone deleted the branch, **Prepare release** only names the line's last tag, and central decides whether it can create the branch there. Backport the fixes after that, then press **Prepare release** again. A line without a tag can't get a patch.
 
-After **Finish**, central's **Update trunk** opens a PR that brings the changelog and the stable tag back to trunk and removes the change files that shipped. Merge it before you prepare the next `X.Y.0`. Otherwise that release would list the same changes again, and central refuses to start it.
+After **Finish**, central's **Update trunk** opens a PR that brings the changelog and the stable tag back to trunk, writes the version where the release replaced `x.x.x`, and removes the change files that shipped. Do what its **Check by hand** section asks, if it has one, then merge it before you prepare the next `X.Y.0`. Otherwise that release would list the same changes again, and central refuses to start it.
 
 ## Checking QIT packages on pull requests
 

@@ -25,7 +25,7 @@ cd candidate
 cat > package.json <<'JSON'
 {
     "name": "example-extension",
-    "version": "1.2.3",
+    "version": "1.3.0-dev",
     "config": {
         "wp_org_slug": "example-extension",
         "woo": {
@@ -35,8 +35,8 @@ cat > package.json <<'JSON'
     }
 }
 JSON
-printf '<?php\n/**\n * Version: 1.2.3\n * WC tested up to: 11.2\n */\n' > example-extension.php
-printf "<?php\nconst VERSION = '1.2.3';\n/** @version x.x.x */\n" > includes/version.php
+printf '<?php\n/**\n * Version: 1.3.0-dev\n * WC tested up to: 11.2\n */\n' > example-extension.php
+printf "<?php\nconst VERSION = '1.3.0-dev';\n/** @version x.x.x */\n" > includes/version.php
 printf 'Stable tag: 1.2.3\nTested up to: 6.9\nWC tested up to: 11.2\n\n== Changelog ==\n\n= 1.2.3 - 2026-11-15 =\n* Fix - Earlier release.\n' > readme.txt
 printf '= 1.2.4 - 2026-11-17 =\n* Fix - Release contents.\n\n= 1.2.3 - 2026-11-15 =\n* Fix - Earlier release.\n' > changelog.txt
 git init --quiet --initial-branch=trunk
@@ -52,6 +52,10 @@ bash "$tools/sync_readme_changelog.sh" "$RELEASE_VERSION"
 bash "$tools/sync_readme_changelog.sh" "$RELEASE_VERSION"
 [[ $(grep -cFx '= 1.2.4 - 2026-11-17 =' readme.txt) == 1 ]]
 bash "$tools/check_versions.sh"
+cp example-extension.php "$fixture/main.php"
+sed 's/Version: 1\.2\.4/&-dev/' "$fixture/main.php" > example-extension.php
+expect_failure '1.2.4-dev' bash "$tools/check_versions.sh"
+cp "$fixture/main.php" example-extension.php
 expect_failure 'does not match' env RELEASE_VERSION=1.2.5 bash "$tools/check_versions.sh"
 cp changelog.txt "$fixture/changelog.txt"
 printf '= 1.2.4 - invalid =\n* Fix - Release contents.\n' > changelog.txt

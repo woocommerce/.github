@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -37,10 +38,10 @@ def change_file(text, kind="fix"):
 
 def prepared(old, version, entries, files):
     """What Start release changes for a version that wasn't prepared before."""
-    bump, latest = replace(old, version), "1.1.0" if old == "1.1.4" else old
+    bump, latest = replace(old, version), "1.1.0" if version == "1.2.0" else old
     section = replace(f"= {latest} -", f"= {version} - 2026-02-02 =\n{entries}\n= {latest} -")
     return {"package.json": bump, "plugin.php": bump, "src/version.php": bump, "changelog.txt": section,
-            "readme.txt": lambda text: section(replace(f"tag: {old}", f"tag: {version}")(text)), **files}
+            "readme.txt": lambda text: section(re.sub(r"tag: \d[\w.-]*", f"tag: {version}", text)), **files}
 
 
 def git(repo, *args):
@@ -354,7 +355,8 @@ class BackportTest(unittest.TestCase):
             ("what preparing 1.2.1 changes: plugin.php", {"plugin.php": "* Version:  1.2.0\n"}, {"plugin.php": lambda text: text}),
             ("what preparing 1.2.1 changes: readme.txt", {"readme.txt": replace("Stable tag: ", "Stable tag:  ")}, {"readme.txt": lambda text: prepared("1.2.0", "1.2.1", ENTRY, {})["changelog.txt"](text)}),
             ("readme.txt has no == Changelog == section", {"readme.txt": "Stable tag: 1.2.0\n"}, {"readme.txt": f"Stable tag: 1.2.1\n\n= 1.2.1 - 2026-02-02 =\n{ENTRY}"}),
-            ("what preparing 1.2.1 changes: readme.txt", {"readme.txt": replace("tag: 1.2.0", "tag: 1.2.10")}, {}),
+            ("what preparing 1.2.1 changes: readme.txt", {"readme.txt": replace("tag: 1.2.0", "tag: trunk")}, {}),
+            ("what preparing 1.2.1 changes: plugin.php", {"plugin.php": "* Version: 1.2.1-dev\n"}, {}),
             ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": "VERSION = '1.1.9'\nVERSION = '1.2.1'\n"}, {}),
             ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": "VERSION = '1.2.1'\nVERSION = '1.2.0'\n"}, {"src/version.php": lambda text: text}),
             ("at 1.2.1, but its changelog.txt doesn't start with", {"package.json": replace("1.2.0", "1.2.1")}, {}),
@@ -499,6 +501,28 @@ class BackportTest(unittest.TestCase):
         self.git("commit", "--quiet", "--allow-empty", "--message", "Prepare 1.2.0")
         self.head_ref = f"prepare/1.2.0-{'0' * 12}"
         self.assertRejected("A preparation is one commit on the tip of release/1.2")
+
+    def test_the_first_preparation_of_a_line(self):
+        self.git("tag", "--delete", "1.2.0")
+        changes = (("changelog/start", None), ("changelog/silent", None))
+        for old in ("1.2.0-dev", "1.9.0-dev", "1.1.4", "1.2.0"):
+            with self.subTest(old):
+                self.git("switch", "--quiet", "--force-create", self.base, "trunk")
+                if old != "1.1.4":
+                    self.commit({name: replace("1.1.4", old) for name in ("package.json", "plugin.php", "src/version.php")})
+                self.prepare("1.2.0", old=old, entries=RELEASED, changes=changes)
+                self.assertAccepted()
+        readme = prepared(old, "1.2.0", RELEASED, {})["readme.txt"]
+        self.prepare("1.2.0", {"readme.txt": lambda text: readme(text).replace("tag: 1.2.0", "tag: 1.1.4")}, old=old, entries=RELEASED, changes=changes)
+        self.assertRejected("what preparing 1.2.0 changes: readme.txt")
+        self.prepare("1.2.0", {"changelog.txt": lambda text: text}, old=old, entries=RELEASED, changes=changes)
+        self.assertRejected("changelog.txt has to start with 1.2.0")
+        self.prepare("1.2.0", old=old, entries=RELEASED, changes=changes)
+        self.release()
+        self.git("switch", "--quiet", self.base)
+        self.commit({"package.json": replace("1.2.0", "1.2.0-dev")})
+        self.prepare("1.2.0", {"package.json": replace("1.2.0-dev", "1.2.0")}, changes=())
+        self.assertRejected("release/1.2 is at 1.2.0-dev, but its changelog.txt doesn't start with that version")
 
     def test_a_preparation_of_the_wrong_version(self):
         self.git("switch", "--quiet", self.base)

@@ -79,6 +79,18 @@ jobs:
           PLUGIN_DIR: ${{ steps.candidate.outputs.plugin-dir }}
         run: test -n "$PLUGIN_DIR" && test -d "$PLUGIN_DIR"
 
+      # Its stable tag is still the last release's. A release can't have one: check_versions.sh refuses it.
+      - name: Let a development version have another stable tag
+        id: development
+        env:
+          PLUGIN_DIR: ${{ steps.candidate.outputs.plugin-dir }}
+          MAIN_FILE: ${{ fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).mainFile }}
+        run: |
+          header=$(grep -iE -m 1 '^[[:space:]/*#@]*Version:' "$PLUGIN_DIR/$MAIN_FILE" || true)
+          if [[ "$header" =~ :[[:space:]]*[0-9.]+-dev[[:space:]]*$ ]]; then
+            echo "ignore-code=stable_tag_mismatch" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run plugin check
         uses: wordpress/plugin-check-action@10857da14b6c2246d15402b3e69f777edcf8c12e # v1.1.9
         with:
@@ -91,4 +103,6 @@ jobs:
           strict: ${{ fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).pluginCheck.strict }}
           # Plugin Check has no baseline support: config.woo.pluginCheck.ignoreCodes lists legacy
           # codes with pre-existing hits that the repository's own PHPCS gate tracks.
-          ignore-codes: ${{ join(fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).pluginCheck.ignoreCodes, fromJSON('"\n"')) }}
+          ignore-codes: |-
+            ${{ join(fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).pluginCheck.ignoreCodes, fromJSON('"\n"')) }}
+            ${{ steps.development.outputs.ignore-code }}

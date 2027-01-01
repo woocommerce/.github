@@ -179,6 +179,24 @@ printf '<?php\nenum Missing {}\n' > 'Missing version.php'
 GITHUB_ACTIONS=false bash "$version_check" 'Updated class.php'
 expect_failure env GITHUB_ACTIONS=false bash "$version_check" 'Missing version.php'
 
+# The branches on which release-central only writes versions are skipped, but not a fork's (no name).
+sed -n '/^      run: |$/,$p' "$actions/check-version/action.yml" | sed '1d; s/^        //' > "$fixture/check-version.sh"
+git add 'Missing version.php'
+git -c user.name=Test -c user.email=test@example.test commit --quiet -m 'Add a class'
+for branch in prepare/1.2.0-0123456789ab update-trunk/1.3.0-dev; do
+    OWN_BRANCH="$branch" BASE_REF=trunk bash -e "$fixture/check-version.sh"
+done
+for branch in '' fix/prepare/1; do
+    if OWN_BRANCH="$branch" BASE_REF=trunk GITHUB_ACTIONS=false GITHUB_ACTION_PATH="$actions/check-version" \
+        bash -e "$fixture/check-version.sh" > log 2>&1; then
+        echo "Expected the check to run on '$branch'." >&2
+        exit 1
+    fi
+    grep -qFx 'Missing version.php' log
+done
+rm log
+git reset --quiet HEAD~
+
 mkdir -p changelog vendor/bin
 printf '{}\n' > package.json
 export GITHUB_ENV="$fixture/github-env"

@@ -52,17 +52,17 @@ bash "$tools/sync_readme_changelog.sh" "$RELEASE_VERSION"
 bash "$tools/sync_readme_changelog.sh" "$RELEASE_VERSION"
 [[ $(grep -cFx '= 1.2.4 - 2026-11-17 =' readme.txt) == 1 ]]
 bash "$tools/check_versions.sh"
+expect_failure 'does not match' env RELEASE_VERSION=1.2.5 bash "$tools/check_versions.sh"
+cp changelog.txt "$fixture/changelog.txt"
+printf '= 1.2.4 - invalid =\n* Fix - Release contents.\n' > changelog.txt
+expect_failure 'Invalid date format found in changelog' bash "$tools/check_versions.sh"
+cp "$fixture/changelog.txt" changelog.txt
 cp example-extension.php "$fixture/main.php"
 for suffix in -dev beta1; do
     sed "s/Version: 1\.2\.4/&$suffix/" "$fixture/main.php" > example-extension.php
     expect_failure "1.2.4$suffix" bash "$tools/check_versions.sh"
 done
 cp "$fixture/main.php" example-extension.php
-expect_failure 'does not match' env RELEASE_VERSION=1.2.5 bash "$tools/check_versions.sh"
-cp changelog.txt "$fixture/changelog.txt"
-printf '= 1.2.4 - invalid =\n* Fix - Release contents.\n' > changelog.txt
-expect_failure 'Invalid date format found in changelog' bash "$tools/check_versions.sh"
-cp "$fixture/changelog.txt" changelog.txt
 
 # The archive name comes from the verified build, independent of the checkout name.
 export RELEASE_ARCHIVE=example-extension.zip

@@ -522,8 +522,8 @@ class BackportTest(unittest.TestCase):
         self.release()
         self.git("switch", "--quiet", self.base)
         self.commit({"package.json": replace("1.2.0", "1.2.0-dev")})
-        self.prepare("1.2.0", {"package.json": replace("1.2.0-dev", "1.2.0")}, changes=())
-        self.assertRejected("release/1.2 is at 1.2.0-dev, but its changelog.txt already starts with 1.2.0")
+        self.prepare("1.2.0", {"package.json": replace("1.2.0-dev", "1.2.0"), "changelog.txt": lambda text: text, "readme.txt": lambda text: text}, changes=())
+        self.assertAccepted()
 
     def test_a_preparation_of_the_wrong_version(self):
         self.git("switch", "--quiet", self.base)

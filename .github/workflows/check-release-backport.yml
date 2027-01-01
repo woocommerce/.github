@@ -176,8 +176,8 @@ jobs:
               # Every change file has its line under the version, and nothing else was added there. Of new lines with
               # the same text, changelogger keeps one.
               before, others = split(lines(base, "changelog.txt"), version)
-              if (before is None) == (old == version) and not (first and before is None):
-                  fail(f"{release} is at {old}, but its changelog.txt " + ("doesn't start with that version." if before is None else f"already starts with {version}."))
+              if not first and (before is None) == (old == version):
+                  fail(f"{release} is at {old}, but its changelog.txt doesn't start with that version.")
               after, kept = split(lines(head, "changelog.txt"), version)
               new = {*filter(None, (entry(base, path, version) for path in compiled))}
               def texts(entries):

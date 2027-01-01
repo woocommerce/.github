@@ -25,7 +25,7 @@ cd candidate
 cat > package.json <<'JSON'
 {
     "name": "example-extension",
-    "version": "1.2.3",
+    "version": "1.3.0-dev",
     "config": {
         "wp_org_slug": "example-extension",
         "woo": {
@@ -35,8 +35,8 @@ cat > package.json <<'JSON'
     }
 }
 JSON
-printf '<?php\n/**\n * Version: 1.2.3\n * WC tested up to: 11.2\n */\n' > example-extension.php
-printf "<?php\nconst VERSION = '1.2.3';\n/** @version x.x.x */\n" > includes/version.php
+printf '<?php\n/**\n * Version: 1.3.0-dev\n * WC tested up to: 11.2\n */\n' > example-extension.php
+printf "<?php\nconst VERSION = '1.3.0-dev';\n/** @version x.x.x */\n" > includes/version.php
 printf 'Stable tag: 1.2.3\nTested up to: 6.9\nWC tested up to: 11.2\n\n== Changelog ==\n\n= 1.2.3 - 2026-11-15 =\n* Fix - Earlier release.\n' > readme.txt
 printf '= 1.2.4 - 2026-11-17 =\n* Fix - Release contents.\n\n= 1.2.3 - 2026-11-15 =\n* Fix - Earlier release.\n' > changelog.txt
 git init --quiet --initial-branch=trunk
@@ -57,6 +57,12 @@ cp changelog.txt "$fixture/changelog.txt"
 printf '= 1.2.4 - invalid =\n* Fix - Release contents.\n' > changelog.txt
 expect_failure 'Invalid date format found in changelog' bash "$tools/check_versions.sh"
 cp "$fixture/changelog.txt" changelog.txt
+cp example-extension.php "$fixture/main.php"
+for suffix in -dev beta1; do
+    sed "s/Version: 1\.2\.4/&$suffix/" "$fixture/main.php" > example-extension.php
+    expect_failure "1.2.4$suffix" bash "$tools/check_versions.sh"
+done
+cp "$fixture/main.php" example-extension.php
 
 # The archive name comes from the verified build, independent of the checkout name.
 export RELEASE_ARCHIVE=example-extension.zip

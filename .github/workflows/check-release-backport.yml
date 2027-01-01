@@ -160,7 +160,8 @@ jobs:
               first = last not in tags
               if not version.startswith(f"{line}.") or (version != last if first else number(version) <= number(last)):
                   fail(f"{version} can't be the next release of {line}, " + (f"which starts with {last}." if first else f"after {last}."))
-              if old not in (version, last):
+              # A new line has the version that trunk had, such as 1.2.0-dev.
+              if not first and old not in (version, last):
                   fail(f"{release} is at {old}, which was not released. Prepare {old} again instead.")
               if not first and git("merge-base", "--is-ancestor", f"refs/check/tags/{last}", base, allowed=(0, 1)).returncode:
                   fail(f"{release} doesn't contain the last release, {last}.")
@@ -175,7 +176,7 @@ jobs:
               # Every change file has its line under the version, and nothing else was added there. Of new lines with
               # the same text, changelogger keeps one.
               before, others = split(lines(base, "changelog.txt"), version)
-              if (before is None) == (old == version):
+              if not first and (before is None) == (old == version):
                   fail(f"{release} is at {old}, but its changelog.txt doesn't start with that version.")
               after, kept = split(lines(head, "changelog.txt"), version)
               new = {*filter(None, (entry(base, path, version) for path in compiled))}
@@ -199,11 +200,12 @@ jobs:
 
               # The version strings that update_version.sh and config.woo.versionPatterns name, and nothing else.
               main = os.path.normpath(woo.get("mainFile") or f"{woo.get('slug') or settings(base, 'package.json').get('name')}.php")
-              strings = [("package.json", '"version": "%s"'), ("readme.txt", "Stable tag: %s"),
-                         *((os.path.normpath(pattern.get("file") or main), pattern["pattern"]) for pattern in woo.get("versionPatterns") or [])]
+              strings = [("package.json", '"version": "%s"'), *((os.path.normpath(pattern.get("file") or main), pattern["pattern"]) for pattern in woo.get("versionPatterns") or [])]
               def bumped(path, content):
                   if path == main:
                       content = re.sub(rb"(?m)^( *\* Version: )%s" % re.escape(old.encode()), rb"\g<1>" + version.encode(), content)
+                  if path == "readme.txt":
+                      content = re.sub(rb"(?m)^(.*?Stable tag: )[0-9][0-9A-Za-z.+-]*", rb"\g<1>" + version.encode(), content)
                   for file, pattern in strings:
                       if file == path:
                           was, now = (pattern.removeprefix("^").replace("%s", name, 1).encode() for name in (old, version))
@@ -222,18 +224,18 @@ jobs:
               # update_version.sh leaves a string alone that isn't at the old version. Read them like check_versions.sh.
               if settings(head, "package.json").get("version") != version:
                   different.add("package.json")
-              for file, name, number_at in ((main, rb"\* *Version", rb"[^0-9.]*([0-9.]*)"), ("readme.txt", rb"Stable tag", rb"[^0-9.]*([0-9.]*[-dev]*)")):
-                  found = [re.match(number_at, line)[1] for line in lines(head, file) if re.search(name, line)]
+              for file, name in ((main, rb"\* *Version"), ("readme.txt", rb"Stable tag")):
+                  found = [re.match(rb"[^0-9.]*([0-9A-Za-z.+-]*)", line)[1] for line in lines(head, file) if re.search(name, line)]
                   # Bash drops the empty lines at the end, from comments such as "* Version information".
                   if b"\n".join(found).rstrip(b"\n") != version.encode():
                       different.add(file)
-              for file, pattern in strings[2:]:
+              for file, pattern in strings[1:]:
                   start, _, end = pattern.removeprefix("^").encode().partition(b"%s")
                   found = [line[line.index(start) + len(start):] for line in lines(head, file) if (line.startswith(start) if pattern[0] == "^" else start in line)]
                   found = [re.split(re.escape(end) or rb"\s", rest, maxsplit=1)[0] for rest in found if end in rest]
                   if found[:1] != [version.encode()]:
                       different.add(file)
-              for path in {path for _, _, _, path in changes(base, head)} | {main, *(file for file, _ in strings)}:
+              for path in {path for _, _, _, path in changes(base, head)} | {main, "readme.txt", *(file for file, _ in strings)}:
                   if path in compiled or path == "changelog.txt":
                       continue
                   was, now = blobs(base, path), blobs(head, path)

@@ -9,7 +9,8 @@ description: Require `@version x.x.x` in the class, trait, interface or enum Doc
 #   jobs:
 #     version-check:
 #       name: Validate @version Tag
-#       # Release bumps replace 'x.x.x' with the real version by design.
+#       # Release bumps replace 'x.x.x' with the real version by design. The action skips release-central's
+#       # prepare/ and update-trunk/ branches itself.
 #       if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'release/')) }}
 #       runs-on: ubuntu-latest
 #       steps:
@@ -29,10 +30,17 @@ runs:
       shell: bash
       env:
         BASE_REF: ${{ github.base_ref }}
+        # Empty for a fork.
+        OWN_BRANCH: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || '' }}
       run: |
         if [[ -z "$BASE_REF" ]]; then
           echo "::error::Run this action on a pull_request event."
           exit 1
+        fi
+        # These only write versions: release-central opens them to prepare a release and to update trunk.
+        if [[ "$OWN_BRANCH" == prepare/* || "$OWN_BRANCH" == update-trunk/* ]]; then
+          echo "✅ $OWN_BRANCH only changes versions. Skipping validation."
+          exit 0
         fi
         # git runs on its own line so a failed comparison fails the check, and the
         # file names stay in shell variables, never in workflow expression syntax.

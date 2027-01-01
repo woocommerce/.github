@@ -165,7 +165,7 @@ QIT waits by default. Turn off `qit-wait` in Test Runner to queue managed checks
 This is for plugins that release every `X.Y.Z` from one `release/X.Y` branch, which is never merged back. Fixes land on trunk first and are then backported with a PR into `release/X.Y`. [Release backport check](.github/workflows/check-release-backport.yml) passes two kinds of PR into it, and doesn't run any of the plugin's code:
 
 - **A backport** passes only when its result is exactly what its trunk commits produce on that branch.
-- **A preparation**, which central opens from `prepare/X.Y.Z-<base>`, passes only when it does what **Prepare release** does: it sets the version and the "tested up to" versions, replaces `x.x.x`, and moves the change files into that version's changelog. It has to be one commit on the branch's current tip. It can also be empty, so that someone can approve what's already there.
+- **A preparation**, which central opens from `prepare/X.Y.Z-<base>`, passes only when it does what **Prepare release** does: it sets the version, the stable tag and the "tested up to" versions, replaces `x.x.x`, and moves the change files into that version's changelog. It has to be one commit on the branch's current tip. It can also be empty, so that someone can approve what's already there. The first one on a new branch can start from any version, because the branch has the one trunk had, such as `1.3.0-dev`.
 
 ### Making a backport
 
@@ -194,7 +194,9 @@ Target the plugin repositories and the branch pattern `release/*`, with these ru
 
 The check trusts trunk, so trunk has to require PRs and block force pushes. A version's tag says which commit shipped, so add a repository tag ruleset for `*.*.*` with **Restrict updates** and **Restrict deletions**, and let only the repository admin role bypass it. An admin has to delete the tag of a version that must never ship before that version can be prepared again.
 
-Check what else the plugin runs on PRs into release branches. `Validate @version Tag` has to skip `prepare/` branches, because it wants `x.x.x`, which a preparation replaces with the version. The [changelog check](actions/check-changelog/action.yml) wants a new change file, so central gives its preparation PRs the `no changelog` label.
+Check what else the plugin runs on PRs into release branches. `Validate @version Tag` wants `x.x.x`, which a preparation replaces with the version, so the [`@version` check](actions/check-version/action.yml) skips central's `prepare/` and `update-trunk/` branches. The [changelog check](actions/check-changelog/action.yml) wants a new change file, so central gives its preparation PRs the `no changelog` label.
+
+Trunk can have the next version with `-dev`, such as `1.3.0-dev`, while its stable tag stays at the last release. Before a plugin's trunk does, pin its callers of Plugin Check and the `@version` check to a commit from this repository that allows it. Otherwise Plugin Check fails on the stable tag, and the `@version` check on the PR that changes trunk's version. Remove its `ci-release-smoke-test.yml` too. It runs as soon as central creates the release branch, and fails because that still has trunk's `-dev` version.
 
 Try the ruleset on one repository first. Confirm that central can still create the branch, that a direct push is refused, that **Rebase and merge** isn't offered, that a correct backport and a preparation pass, that one with an extra change can't merge, and that a commit that passed in one PR still needs its own run in a new PR into another release branch. To change the check, land it here and then update the pinned SHA.
 

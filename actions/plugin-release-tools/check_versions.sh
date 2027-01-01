@@ -16,8 +16,11 @@ NC='\033[0m' # No Color
 UNDERLINE_START='\e[4m'
 UNDERLINE_STOP='\e[0m'
 
+# Keeps a suffix such as -dev, so that a release can't ship with it.
+VERSION_ON_LINE='s/[^0-9.]*\([0-9A-Za-z.+-]*\).*/\1/'
+
 # GET BASE PHP VERSIONS.
-PHP_HEADER_VERSION=$( awk '/\* *Version/ {print}' "$MAIN_PLUGIN_FILE" | sed 's/[^0-9.]*\([0-9.]*\).*/\1/' )
+PHP_HEADER_VERSION=$( awk '/\* *Version/ {print}' "$MAIN_PLUGIN_FILE" | sed "$VERSION_ON_LINE" )
 PHP_IN_VERSION=$PHP_HEADER_VERSION
 # Every config.woo.versionPatterns entry (literal text with %s for the version, a leading ^
 # anchoring it at the start of a line) must carry the header version.
@@ -48,7 +51,7 @@ while IFS=$'\t' read -r file pattern; do
 done < <(jq -r '.versionPatterns[] | [.file, .pattern] | @tsv' <<< "$config")
 echo -e "${BLUE}- Main PHP file versions: OK${NC}"
 
-README_VERSION=$( awk '/Stable tag/ {print}' readme.txt | sed 's/[^0-9.]*\([0-9.]*[-dev]*\).*/\1/' )
+README_VERSION=$( awk '/Stable tag/ {print}' readme.txt | sed "$VERSION_ON_LINE" )
 PACKAGE_VERSION=$(jq -er .version package.json)
 if [[ -n ${RELEASE_VERSION:-} && "$PACKAGE_VERSION" != "$RELEASE_VERSION" ]]; then
 	echo "Release version does not match package.json."

@@ -193,7 +193,7 @@ The first, **Backports**, has an empty bypass list and these rules:
 - **Require workflows to pass before merging**: `.github/workflows/check-release-backport.yml` from `woocommerce/.github`, pinned to a reviewed commit SHA. Select **Do not require workflows on creation**, or central can't create the branch.
 - **Block force pushes** and **Restrict deletions**. The release branch stays for the line's later patches.
 
-The second, **Approvals**, asks for one approval on every PR into the branch. Its pull request rule also has **Require approval of the most recent reviewable push** and **Dismiss stale pull request approvals when new commits are pushed**, so neither the PR's author nor whoever pushed last can give that approval. Only the repository admin role bypasses it, with **For pull requests only**. An admin can then merge a backport without an approval. Don't do that with a patch's preparation PR: central and **Build and tag** refuse the patch unless someone approved it before it was merged.
+The second, **Approvals**, asks for one approval on every PR into the branch. Its pull request rule also has **Require approval of the most recent reviewable push** and **Dismiss stale pull request approvals when new commits are pushed**, so neither the PR's author nor whoever pushed last can give that approval. Only the repository admin role bypasses it, with **For pull requests only**. An admin can then merge a backport without an approval. Don't do that with a release PR: central and **Build and tag** refuse the release unless someone approved it before it was merged.
 
 The check trusts trunk, so trunk has to require PRs and block force pushes. A version's tag says which commit shipped, so add a repository tag ruleset for `*.*.*` with **Restrict updates** and **Restrict deletions**, and let only the repository admin role bypass it. An admin has to delete the tag of a version that must never ship before that version can be prepared again.
 
@@ -209,7 +209,7 @@ The check has these limits:
 - Anyone with write access can create a version tag, because **Build and tag** does that with the workflow's own token. A tag made by hand blocks the line's next preparations until an admin deletes it. On an approved preparation's merge commit, it lets **Build and tag** release that commit without the backports merged after it. It can't release anything that wasn't approved.
 - GitHub doesn't start it for PRs opened with a workflow's `GITHUB_TOKEN`, for PRs that were open before the ruleset, or when a PR's base branch changes. Push a commit, or close and reopen the PR.
 - A PR moved from one release branch to another keeps the result from the first one, so it can merge unchecked. Close and reopen it before merging.
-- GitHub doesn't run it again when the release branch moves. Update a backport from the release branch if another one merged after the check passed. A preparation has to be made again. **Build and tag** refuses a patch whose preparation landed on a branch that had moved.
+- GitHub doesn't run it again when the release branch moves. Update a backport from the release branch if another one merged after the check passed. A preparation has to be made again. **Build and tag** refuses a release whose preparation landed on a branch that had moved.
 - It accepts a commit that was reverted on trunk later. Reviewers have to catch that.
 
 ## When Dependabot cannot update a plugin dependency
@@ -242,22 +242,23 @@ Plugins onboarded to `Automattic/release-central` call `plugin-release-start-cen
 
 Start and retry both workflows from Releases V2, not from GitHub's Actions tab. Central accepts only the first attempt of a build that Releases V2 started. **Publish release** refuses a rerun, but not a run started by hand, which leaves a GitHub release that central won't deploy. If an earlier build already released the version, follow the troubleshooting table in release-central's README before you press **Build and tag** again. If only the private plugin cleanup failed, delete that cache by hand, because rerunning the job also makes central refuse the build.
 
-Every `X.Y.Z` is released from one `release/X.Y` branch, which is never merged back and never deleted. It's cut from trunk for `X.Y.0`, or from the last tag of a line that shipped before the plugin moved to central. Fixes land on trunk first. Then cherry-pick them onto the branch in a PR of their own, with their change files and `x.x.x` left as they are. Only **Prepare release** turns those into the changelog and the version.
+Every `X.Y.Z` is released from one `release/X.Y` branch, which is never merged back and never deleted. Central cuts it from trunk for `X.Y.0`, or from the last tag of a line that shipped before the plugin moved to central. Fixes land on trunk first. Then cherry-pick them onto the branch in a PR of their own, with their change files and `x.x.x` left as they are. Only **Prepare release** turns those into the changelog and the version.
 
-| | `X.Y.0` | A patch, such as `X.Y.1` |
-|---|---|---|
-| **Prepare release** builds on | trunk, the first time | the tip of `release/X.Y`, never trunk |
-| Approve | the open release PR from `release/X.Y` into trunk | the preparation PR into `release/X.Y`, then merge it |
-| **Build and tag** releases | the release PR's latest commit | the commit that the preparation PR landed as |
-| Conflicts with trunk | block the release | don't matter |
+`X.Y.0` and patches are released in the same way:
 
-Something merged into `release/X.Y` after the preparation needs a new one: press **Prepare release** for the same version again. It adds the new changes to that version's changelog. Merge its preparation PR, and for `X.Y.0` approve the release PR again. Do the same if a preparation PR was merged without an approval, or after the branch had moved. If there's nothing new to add, its PR is empty and only asks for the approval. Don't merge anything into `release/X.Y` between **Build and tag** for `X.Y.0` and **Finish**, because it also changes the release PR.
+1. Press **Prepare release**. Central opens the release PR, from a `prepare/` branch into `release/X.Y`.
+2. Have someone approve that PR, then merge it. Nothing is merged into trunk, so conflicts with trunk don't matter.
+3. Press **Build and tag**. It releases the commit that the PR landed as.
 
-**Build and tag** refuses a patch unless its preparation PR came from a bot, someone with write access approved it before it was merged, and exactly the approved content landed on the commit it was prepared on. Central also checks that its own app opened the PR. **Build and tag** refuses any version that still has a change file or an `x.x.x` to replace.
+Something merged into `release/X.Y` after the release PR needs a new one: press **Prepare release** for the same version again. It adds the new changes to that version's changelog. Do the same if a release PR was merged without an approval, or after the branch had moved. If there's nothing new to add, the new PR is empty and only asks for the approval.
+
+**Build and tag** refuses a version unless its release PR came from a bot, someone with write access approved it before it was merged, and exactly the approved content landed on the commit it was prepared on. Central also checks that its own app opened the PR. Every check that trunk's rulesets require must have passed on the release PR, so the workflows of those checks have to run on PRs into `release/**` too. **Build and tag** also refuses a version that still has a change file or an `x.x.x` to replace.
+
+Keep trunk at the next version with `-dev`, such as `1.3.0-dev`, and its stable tag at the last release. First pin [the checks that allow it](#requiring-the-check). When central cuts a branch for `X.Y.0`, it also opens a PR that moves trunk to `X.(Y+1).0-dev`. If trunk's version has no `-dev`, make that change by hand once. The version you enter in Releases V2 is the one that's released, whatever trunk says.
 
 A plugin's first release through central can be a patch. If there's no `release/X.Y`, because the line shipped before the plugin moved to central or because someone deleted the branch, **Prepare release** only names the line's last tag, and central decides whether it can create the branch there. Backport the fixes after that, then press **Prepare release** again. A line without a tag can't get a patch.
 
-After **Finish**, central's **Update trunk** opens a PR that brings the version and changelog back to trunk and removes the change files that shipped. Merge it before you prepare the next `X.Y.0`. Otherwise that release would list the same changes again, and central refuses to start it.
+After **Finish**, central's **Update trunk** opens a PR that brings the changelog and the stable tag back to trunk and removes the change files that shipped. Merge it before you prepare the next `X.Y.0`. Otherwise that release would list the same changes again, and central refuses to start it.
 
 ## Checking QIT packages on pull requests
 

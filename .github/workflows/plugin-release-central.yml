@@ -10,9 +10,9 @@ name: Publish release (central deploy)
 # workflow_dispatch input, runs from trunk and holds the concurrency group. It forwards no secrets;
 # don't use `secrets: inherit`.
 #
-# Every version of a line is released from its one release/X.Y branch. X.Y.0 is approved on the open
-# release PR into trunk, which is never merged. A patch is approved on its preparation PR into
-# release/X.Y, and the commit that PR landed as is the release (check_patch_release.sh).
+# Every version of a line is released from its one release/X.Y branch, X.Y.0 included. It's approved on
+# its release PR, which central opens from a prepare/ branch into release/X.Y. The commit that PR landed
+# as is the release (check_release_pr.sh).
 #
 # Its jobs repeat plugin-release.yml's up to the GitHub release: until that workflow is removed,
 # apply changes to both. A failed run can't be rerun: central accepts only a run's first attempt.
@@ -55,12 +55,10 @@ jobs:
         outputs:
           release_version: ${{ steps.candidate.outputs.version }}
           commit: ${{ steps.candidate.outputs.commit }}
-          pull-request: ${{ steps.candidate.outputs.pull-request }}
           config: ${{ steps.config.outputs.json }}
           private-e2e-plugins: ${{ steps.e2e-config.outputs.private-plugins }}
 
         permissions:
-          actions: read
           checks: read
           contents: read
           pull-requests: read
@@ -87,27 +85,7 @@ jobs:
                   exit 1
                 fi
                 echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
-
-                if [[ "$RELEASE_VERSION" != *.0 ]]; then
-                  bash "$RELEASE_TOOLS/check_patch_release.sh" "$RELEASE_VERSION"
-                  exit
-                fi
-
-                branch=release/${RELEASE_VERSION%.*}
-                pr=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
-                  -f state=open -f base=trunk -f "head=${GITHUB_REPOSITORY_OWNER}:$branch" |
-                  jq -e --arg repo "$GITHUB_REPOSITORY" --arg ref "$branch" \
-                    '[.[] | select(.head.repo.full_name == $repo and .head.ref == $ref and .draft == false)] |
-                     if length == 1 then .[0] else error("Expected one open release PR") end')
-                sha=$(jq -er '.head.sha | select(test("^[a-f0-9]{40}$"))' <<< "$pr")
-                pr_number=$(jq -er .number <<< "$pr")
-                gh pr checks "$pr_number" --repo "$GITHUB_REPOSITORY" --required
-                bash "$RELEASE_TOOLS/check_release_pr.sh" "$pr_number" "$sha"
-
-                {
-                  echo "commit=$sha"
-                  echo "pull-request=$pr_number"
-                } >> "$GITHUB_OUTPUT"
+                bash "$RELEASE_TOOLS/check_release_pr.sh" "$RELEASE_VERSION"
 
             - name: Checkout trunk metadata
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -279,7 +257,9 @@ jobs:
         permissions:
           contents: write
           actions: read
+          checks: read
           pull-requests: read
+          statuses: read
         env:
           GH_RELEASE_COMMIT: ${{ needs.check-versions.outputs.commit }}
           RELEASE_VERSION: ${{ needs.check-versions.outputs.release_version }}
@@ -344,14 +324,8 @@ jobs:
             - name: Check the release PR again
               env:
                 GH_TOKEN: ${{ github.token }}
-                RELEASE_PR: ${{ needs.check-versions.outputs.pull-request }}
                 RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
-              run: |
-                if [[ "$RELEASE_VERSION" == *.0 ]]; then
-                  bash "$RELEASE_TOOLS/check_release_pr.sh" "$RELEASE_PR" "$GH_RELEASE_COMMIT"
-                else
-                  bash "$RELEASE_TOOLS/check_patch_release.sh" "$RELEASE_VERSION" "$GH_RELEASE_COMMIT"
-                fi
+              run: bash "$RELEASE_TOOLS/check_release_pr.sh" "$RELEASE_VERSION" "$GH_RELEASE_COMMIT"
 
             # release.sh completes a release that already exists, such as a draft. Central deploys only
             # a release and ZIP that a workflow created.

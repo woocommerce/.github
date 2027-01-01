@@ -9,10 +9,11 @@ name: Start Release (central deploy)
 # keeps the workflow_dispatch inputs and forwards no secrets. Until plugin-release-start.yml is
 # removed, apply changes to the steps both share here too.
 #
-# It always runs from trunk, but only X.Y.0 is built on trunk, once. Everything later in the line is
-# built on its release/X.Y branch. Preparing the same version again adds what was backported since,
-# and the patch is empty if there's nothing to add. If a released line has no branch, this only names
-# its last tag, with an empty patch: central creates the branch there, so that fixes can be backported.
+# It always runs from trunk, but only a line's first preparation is built on trunk: central cuts
+# release/X.Y there for X.Y.0. Everything later is built on that branch. Trunk's own version doesn't
+# matter, and usually ends in -dev. Preparing the same version again adds what was backported since, and
+# the patch is empty if there's nothing to add. If a released line has no branch, this only names its
+# last tag, with an empty patch: central creates the branch there, so that fixes can be backported.
 #
 #   start:
 #     name: Start
@@ -122,12 +123,16 @@ jobs:
                   if [[ -n "$last" ]] && ! git merge-base --is-ancestor "refs/tags/$last" "$sha"; then
                     fail "$branch doesn't contain the last release, $last."
                   fi
-                  if [[ "$current" == "$VERSION" && "$restore" != true ]]; then
-                    again=true
+                  # Before its first release, a line can have any version: it has the one trunk had.
+                  if [[ "$restore" != true && ( -z "$last" || "$current" == "$VERSION" ) ]]; then
                     heading=$(git show "$sha:changelog.txt" | grep -m 1 '^= ') || fail "changelog.txt has no versions at $sha."
-                    [[ "$heading" == "= $VERSION - "* ]] || fail "$branch is at $VERSION, but its changelog.txt doesn't start with $VERSION."
-                  elif [[ -z "$last" || "$current" != "$last" ]]; then
-                    fail "$ref is at version $current, which isn't the last release of $line (${last:-none}). If $current was prepared but not released, prepare $current again."
+                    if [[ "$heading" == "= $VERSION - "* ]]; then
+                      again=true
+                    elif [[ -n "$last" ]]; then
+                      fail "$branch is at $VERSION, but its changelog.txt doesn't start with $VERSION."
+                    fi
+                  elif [[ "$current" != "$last" ]]; then
+                    fail "$ref is at version $current, which isn't the last release of $line ($last). If $current was prepared but not released, prepare $current again."
                   fi
                 fi
 

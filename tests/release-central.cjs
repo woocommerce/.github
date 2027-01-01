@@ -58,90 +58,11 @@ const logins = {1: 'writer', 2: 'admin', 3: 'reader', 4: 'outsider', 5: 'example
 let reviewId = 0;
 const review = (id, state, sha = commit, submitted_at = '2026-12-30T10:00:00Z') => ({id: ++reviewId, user: {id, login: logins[id], type: id === 5 ? 'Bot' : 'User'}, state, commit_id: sha, submitted_at});
 const access = (id, permission) => ({permission, user: {id}});
-const pullRequest = {number: 7, draft: false, head: {sha: commit, ref: 'release/1.2', repo: {full_name: 'woocommerce/example'}}};
 const reviewResponses = ({reviews, permissions = {}}) => ({
 	...Object.fromEntries(Object.entries({writer: access(1, 'write'), admin: access(2, 'admin'), reader: access(3, 'read'), outsider: access(4, 'none'), ...permissions})
 		.map(([login, response]) => [`collaborators/${login}/permission`, response])),
 	'pulls/7/reviews': reviews,
 });
-const prResponses = ({reviews = [review(1, 'APPROVED')], view = {}, checks = [], pulls = [pullRequest], permissions} = {}) => ({
-	...reviewResponses({reviews, permissions}),
-	'api --method GET repos/woocommerce/example/pulls': pulls,
-	'pr checks 7': checks,
-	'pr view 7': {state: 'OPEN', isDraft: false, baseRefName: 'trunk', headRefOid: commit, mergeStateStatus: 'CLEAN', reviewDecision: '', ...view},
-});
-const resolve = (t, {env = {}, ...pr} = {}) => runStep(t, release, 'Resolve release PR and commit', {
-	env: {RELEASE_VERSION: '1.2.0', ...env},
-	responses: prResponses(pr),
-});
-
-test('pins the head commit of the approved release PR', t => {
-	const run = resolve(t, {reviews: [review(1, 'CHANGES_REQUESTED'), review(1, 'APPROVED'), review(1, 'COMMENTED')]});
-	assert.equal(run.status, 0, run.stdout + run.stderr);
-	assert.deepEqual(run.outputs, {commit, 'pull-request': '7', version: '1.2.0'});
-});
-
-for (const [label, options] of [
-	['trunk\'s rules require an approval', {view: {reviewDecision: 'APPROVED'}}],
-	['an admin approves', {reviews: [review(2, 'APPROVED')]}],
-	['a writer approves and someone without write access requests changes', {reviews: [review(3, 'CHANGES_REQUESTED'), review(4, 'CHANGES_REQUESTED'), review(1, 'APPROVED')]}],
-	['a since deleted account requested changes', {reviews: [{...review(2, 'CHANGES_REQUESTED'), user: null}, review(1, 'APPROVED')]}],
-	['a writer\'s change request was dismissed', {reviews: [review(2, 'DISMISSED'), review(1, 'APPROVED')]}],
-]) {
-	test(`pins the release when ${label}`, t => {
-		const run = resolve(t, options);
-		assert.equal(run.status, 0, run.stdout + run.stderr);
-	});
-}
-
-for (const [label, options, message] of [
-	['an approval of an older commit', {reviews: [review(1, 'APPROVED', 'c'.repeat(40))]}, /needs an approval at/],
-	['an approval followed by a change request', {reviews: [review(1, 'APPROVED'), review(1, 'CHANGES_REQUESTED')]}, /writer requested changes/],
-	['another writer\'s change request', {reviews: [review(1, 'APPROVED'), review(2, 'CHANGES_REQUESTED', 'c'.repeat(40))]}, /admin requested changes/],
-	['a bot\'s change request', {reviews: [review(1, 'APPROVED'), review(5, 'CHANGES_REQUESTED')]}, /example\[bot\] requested changes/],
-	['approvals without write access', {reviews: [review(3, 'APPROVED'), review(4, 'APPROVED'), review(5, 'APPROVED')]}, /needs an approval at/],
-	['an approval whose login now belongs to another account', {permissions: {writer: access(9, 'write')}}, /Could not read writer's access/],
-	['a change request whose login now belongs to another account', {reviews: [review(2, 'CHANGES_REQUESTED'), review(1, 'APPROVED')], permissions: {admin: access(9, 'read')}}, /Could not read admin's access/],
-	['a reviewer whose access can\'t be read', {permissions: {writer: 'fail'}}, /Could not read writer's access/],
-	['reviews that can\'t be read', {reviews: 'fail'}, /Could not read the reviews/],
-	['no review', {reviews: []}, /needs an approval at/],
-	['a dismissed approval', {reviews: [review(1, 'DISMISSED')]}, /needs an approval at/],
-	['a PR that still needs a review', {view: {reviewDecision: 'REVIEW_REQUIRED'}}, /meet the trunk merge requirements/],
-	['a PR that trunk\'s rules block', {view: {mergeStateStatus: 'BLOCKED'}}, /meet the trunk merge requirements/],
-	['a rerun', {env: {GITHUB_RUN_ATTEMPT: '2'}}, /refuses a build that was rerun/],
-	['another ref', {env: {GITHUB_REF: 'refs/tags/trunk'}}, /Run this workflow from trunk/],
-	['a branch name', {env: {RELEASE_VERSION: 'release/1.2'}}, /with an X.Y.Z version/],
-]) {
-	test(`does not pin a release for ${label}`, t => {
-		const run = resolve(t, options);
-		assert.equal(run.status, 1, run.stdout + run.stderr);
-		assert.match(run.stdout, message);
-	});
-}
-
-for (const [label, options] of [
-	['a failed required check', {checks: 'fail'}],
-	['a draft and a fork PR', {pulls: [{...pullRequest, draft: true}, {...pullRequest, head: {...pullRequest.head, repo: {full_name: 'fork/example'}}}]}],
-	['two release PRs', {pulls: [pullRequest, pullRequest]}],
-]) {
-	test(`does not pin a release for ${label}`, t => {
-		const run = resolve(t, options);
-		assert.notEqual(run.status, 0);
-		assert.equal(run.outputs.commit, undefined);
-	});
-}
-
-test('the release job checks the PR again before it releases', t => {
-	const check = pr => runStep(t, release, 'Check the release PR again', {env: {RELEASE_PR: '7', RELEASE_VERSION: '1.2.0', GH_RELEASE_COMMIT: commit}, responses: prResponses(pr)}).status;
-	assert.equal(check(), 0);
-	assert.equal(check({view: {mergeStateStatus: 'UNSTABLE'}}), 0);
-	for (const view of [{headRefOid: 'c'.repeat(40)}, {baseRefName: 'develop'}, {isDraft: true}, {state: 'CLOSED'}]) {
-		assert.equal(check({view}), 1, JSON.stringify(view));
-	}
-	assert.equal(check({reviews: [review(1, 'APPROVED'), review(1, 'DISMISSED')]}), 1);
-	assert.match(job('release'), /name: Check the release PR again\n[\s\S]+name: Release\n/);
-});
-
 const approvedHead = 'd'.repeat(40);
 const preparedOn = 'e'.repeat(40);
 const later = 'f'.repeat(40);
@@ -149,7 +70,13 @@ const preparation = {
 	number: 7, merged_at: '2026-12-30T12:00:00Z', merge_commit_sha: commit, user: {type: 'Bot'}, base: {ref: 'release/1.2'},
 	head: {sha: approvedHead, ref: 'prepare/1.2.3-eeeeeeeeeeee', repo: {full_name: 'woocommerce/example'}},
 };
-const patchResponses = ({tip = commit, tag, pulls = [preparation], reviews = [review(1, 'APPROVED', approvedHead)], landed = {}, approved = {}, permissions} = {}) => {
+// A check's run or a commit status. App 1 is the one that trunk's rules name.
+const run = (id, conclusion, {name = 'Required checks', app = 1, status = 'completed'} = {}) => ({id, name, status, conclusion, app: {id: app}});
+const requires = (context = 'Required checks', integration_id = 1) => ({type: 'required_status_checks', parameters: {required_status_checks: [{context, integration_id}]}});
+const releaseResponses = ({
+	tip = commit, tag, pulls = [preparation], reviews = [review(1, 'APPROVED', approvedHead)], landed = {}, approved = {}, permissions,
+	rules = [{type: 'deletion'}, requires()], runs = [run(1, 'success')], statuses = [],
+} = {}) => {
 	const ref = (name, sha, type = 'commit') => ({ref: name, object: {type, sha}});
 	const contents = {tree: {sha: 'tree'}, parents: [{sha: preparedOn}]};
 	return {
@@ -160,12 +87,24 @@ const patchResponses = ({tip = commit, tag, pulls = [preparation], reviews = [re
 		'pulls?state=closed&base=release/1.2&': pulls,
 		[`git/commits/${commit}`]: {...contents, ...landed},
 		[`git/commits/${approvedHead}`]: {...contents, ...approved},
+		'rules/branches/trunk': rules,
+		[`commits/${approvedHead}/check-runs?filter=all`]: runs === 'fail' ? runs : {check_runs: runs},
+		[`commits/${approvedHead}/statuses`]: statuses,
 	};
 };
-const resolvePatch = (t, options) => runStep(t, release, 'Resolve release PR and commit', {env: {RELEASE_VERSION: '1.2.3'}, responses: patchResponses(options)});
+const resolve = (t, {env = {}, ...options}) => runStep(t, release, 'Resolve release PR and commit', {env: {RELEASE_VERSION: '1.2.3', ...env}, responses: releaseResponses(options)});
 
 for (const [label, options] of [
 	['its preparation PR landed as approved', {}],
+	['an admin approved', {reviews: [review(2, 'APPROVED', approvedHead)]}],
+	['someone without write access requests changes', {reviews: [review(3, 'CHANGES_REQUESTED', approvedHead), review(4, 'CHANGES_REQUESTED', approvedHead), review(1, 'APPROVED', approvedHead)]}],
+	['a since deleted account requested changes', {reviews: [{...review(2, 'CHANGES_REQUESTED', approvedHead), user: null}, review(1, 'APPROVED', approvedHead)]}],
+	['a change request was dismissed', {reviews: [review(2, 'DISMISSED', approvedHead), review(1, 'APPROVED', approvedHead)]}],
+	['the approver had requested changes and comments later', {reviews: ['CHANGES_REQUESTED', 'APPROVED', 'COMMENTED'].map(state => review(1, state, approvedHead))}],
+	['a required check passed when it ran again', {runs: [run(2, 'success'), run(1, 'failure')]}],
+	['a required check was skipped', {runs: [run(1, 'skipped')]}],
+	['a required check is a commit status', {rules: [requires('ci', null)], runs: [], statuses: [{id: 2, context: 'ci', state: 'success'}, {id: 1, context: 'ci', state: 'failure'}]}],
+	['a check that trunk does not require failed', {runs: [run(1, 'success'), run(2, 'failure', {name: 'Other'})]}],
 	['the approver approved again after the merge', {reviews: [review(1, 'APPROVED', approvedHead), review(1, 'APPROVED', approvedHead, '2026-12-30T13:00:00Z')]}],
 	['the approver approved again in the second of the merge', {reviews: [review(1, 'APPROVED', approvedHead), review(1, 'APPROVED', approvedHead, '2026-12-30T12:00:00Z')]}],
 	['an earlier build tagged it and the line moved on', {tag: commit, tip: later}],
@@ -178,22 +117,33 @@ for (const [label, options] of [
 		{...preparation, number: 10, merged_at: '2026-12-31T12:00:00Z', head: {...preparation.head, ref: 'prepare/1.2.30-eeeeeeeeeeee'}},
 	]}],
 ]) {
-	test(`pins a patch when ${label}`, t => {
-		const run = resolvePatch(t, options);
+	test(`pins the release when ${label}`, t => {
+		const run = resolve(t, options);
 		assert.equal(run.status, 0, run.stdout + run.stderr);
-		assert.deepEqual(run.outputs, {commit, 'pull-request': '7', version: '1.2.3'});
+		assert.deepEqual(run.outputs, {commit, version: '1.2.3'});
 	});
 }
 
+test('X.Y.0 is released from its branch like a patch', t => {
+	const pull = {...preparation, head: {...preparation.head, ref: 'prepare/1.2.0-eeeeeeeeeeee'}};
+	const responses = {'matching-refs/tags/1.2.0': [], ...releaseResponses({pulls: [pull]})};
+	const run = runStep(t, release, 'Resolve release PR and commit', {env: {RELEASE_VERSION: '1.2.0'}, responses});
+	assert.equal(run.status, 0, run.stdout + run.stderr);
+	assert.deepEqual(run.outputs, {commit, version: '1.2.0'});
+});
+
 for (const [label, options, message] of [
-	['a backport merged after its preparation', {tip: later}, /isn't the merge of a 1\.2\.3 preparation PR/],
-	['no preparation PR', {pulls: []}, /isn't the merge of a 1\.2\.3 preparation PR/],
-	['a preparation PR that a person opened', {pulls: [{...preparation, user: {type: 'User'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
-	['a preparation PR from a fork', {pulls: [{...preparation, head: {...preparation.head, repo: {full_name: 'fork/example'}}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
-	['a tag on another commit', {tag: later}, /isn't the merge of a 1\.2\.3 preparation PR.+already tagged, so it can't be prepared again/],
+	['a rerun', {env: {GITHUB_RUN_ATTEMPT: '2'}}, /refuses a build that was rerun/],
+	['another ref', {env: {GITHUB_REF: 'refs/tags/trunk'}}, /Run this workflow from trunk/],
+	['a branch name', {env: {RELEASE_VERSION: 'release/1.2'}}, /with an X.Y.Z version/],
+	['a backport merged after its preparation', {tip: later}, /isn't the merge of a 1\.2\.3 release PR/],
+	['no preparation PR', {pulls: []}, /isn't the merge of a 1\.2\.3 release PR/],
+	['a preparation PR that a person opened', {pulls: [{...preparation, user: {type: 'User'}}]}, /isn't the merge of a 1\.2\.3 release PR/],
+	['a preparation PR from a fork', {pulls: [{...preparation, head: {...preparation.head, repo: {full_name: 'fork/example'}}}]}, /isn't the merge of a 1\.2\.3 release PR/],
+	['a tag on another commit', {tag: later}, /isn't the merge of a 1\.2\.3 release PR.+already tagged, so it can't be prepared again/],
 	['a branch name that is for another base', {pulls: [{...preparation, head: {...preparation.head, ref: 'prepare/1.2.3-ffffffffffff'}}]}, /isn't what was approved/],
-	['a branch name that is not a preparation\'s', {pulls: [{...preparation, head: {...preparation.head, ref: 'prepare/1.2.3-fix-eeeeeeeeeeee'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
-	['a branch that is only named after its base', {pulls: [{...preparation, head: {...preparation.head, ref: 'eeeeeeeeeeee'}}]}, /isn't the merge of a 1\.2\.3 preparation PR/],
+	['a branch name that is not a preparation\'s', {pulls: [{...preparation, head: {...preparation.head, ref: 'prepare/1.2.3-fix-eeeeeeeeeeee'}}]}, /isn't the merge of a 1\.2\.3 release PR/],
+	['a branch that is only named after its base', {pulls: [{...preparation, head: {...preparation.head, ref: 'eeeeeeeeeeee'}}]}, /isn't the merge of a 1\.2\.3 release PR/],
 	['a merge that landed other content', {landed: {tree: {sha: 'other'}}}, /isn't what was approved/],
 	['a merge onto a line that had moved', {landed: {parents: [{sha: later}, {sha: approvedHead}]}}, /isn't what was approved/],
 	['an approved commit that is a merge', {approved: {parents: [{sha: preparedOn}, {sha: later}]}}, /isn't what was approved/],
@@ -204,27 +154,45 @@ for (const [label, options, message] of [
 	['an approval that was withdrawn in the second of the merge', {reviews: [['APPROVED', '10'], ['CHANGES_REQUESTED', '12'], ['APPROVED', '13']].map(([state, hour]) => review(1, state, approvedHead, `2026-12-30T${hour}:00:00Z`))}, /needs an approval at/],
 	['an approval in the second of the merge', {reviews: [review(1, 'APPROVED', approvedHead, '2026-12-30T12:00:00Z')]}, /needs an approval at/],
 	['an approval that was dismissed', {reviews: [review(1, 'APPROVED', approvedHead), review(1, 'DISMISSED', approvedHead)]}, /needs an approval at/],
+	['another writer\'s change request', {reviews: [review(1, 'APPROVED', approvedHead), review(2, 'CHANGES_REQUESTED')]}, /admin requested changes/],
+	['a bot\'s change request', {reviews: [review(1, 'APPROVED', approvedHead), review(5, 'CHANGES_REQUESTED', approvedHead)]}, /example\[bot\] requested changes/],
+	['approvals without write access', {reviews: [3, 4, 5].map(id => review(id, 'APPROVED', approvedHead))}, /needs an approval at/],
+	['an approval whose login now belongs to another account', {permissions: {writer: access(9, 'write')}}, /Could not read writer's access/],
+	['a change request whose login now belongs to another account', {reviews: [review(2, 'CHANGES_REQUESTED', approvedHead), review(1, 'APPROVED', approvedHead)], permissions: {admin: access(9, 'read')}}, /Could not read admin's access/],
+	['a reviewer whose access can\'t be read', {permissions: {writer: 'fail'}}, /Could not read writer's access/],
+	['reviews that can\'t be read', {reviews: 'fail'}, /Could not read the reviews/],
+	['a failed required check', {runs: [run(1, 'success'), run(2, 'failure')]}, /did not pass on pull request #7 at d{40}: Required checks\./],
+	['a required check that is still running', {runs: [run(1, null, {status: 'in_progress'})]}, /did not pass .+: Required checks\./],
+	['a required check that never ran', {runs: [run(1, 'success', {name: 'Other'})]}, /did not pass .+: Required checks\./],
+	['a required check that another app reported', {runs: [run(1, 'success', {app: 2})]}, /did not pass .+: Required checks\./],
+	['a required check that failed for one of two apps', {rules: [requires('ci', null)], runs: [run(1, 'success', {name: 'ci'}), run(2, 'failure', {name: 'ci', app: 2})]}, /did not pass .+: ci\./],
+	['a required commit status that failed', {rules: [requires(), requires('ci', null)], statuses: [{id: 1, context: 'ci', state: 'failure'}]}, /did not pass .+: ci\./],
+	['rules that require no check', {rules: [{type: 'deletion'}]}, /Could not tell which checks trunk requires/],
+	['rules that can\'t be read', {rules: 'fail'}, /Could not read trunk's rules/],
+	['check runs that can\'t be read', {runs: 'fail'}, /Could not read the checks/],
+	['commit statuses that can\'t be read', {statuses: 'fail'}, /Could not read the commit statuses/],
 	['changes requested after the merge', {reviews: [review(1, 'APPROVED', approvedHead), review(2, 'CHANGES_REQUESTED', approvedHead, '2026-12-30T13:00:00Z')]}, /admin requested changes/],
 	['no line and no tag', {tip: ''}, /release\/1\.2 doesn't exist/],
 	['a tag that can\'t be read', {tag: 'fail'}, /Could not read tag 1\.2\.3/],
 	['a line that can\'t be read', {tip: 'fail'}, /Could not read release\/1\.2/],
 	['pull requests that can\'t be listed', {pulls: 'fail'}, /Could not list/],
 ]) {
-	test(`does not pin a patch for ${label}`, t => {
-		const run = resolvePatch(t, options);
+	test(`does not pin a release for ${label}`, t => {
+		const run = resolve(t, options);
 		assert.equal(run.status, 1, run.stdout + run.stderr);
 		assert.match(run.stdout, message);
 		assert.equal(run.outputs.commit, undefined);
 	});
 }
 
-test('the release job checks a patch again before it releases', t => {
-	const check = options => runStep(t, release, 'Check the release PR again', {env: {RELEASE_PR: '7', RELEASE_VERSION: '1.2.3', GH_RELEASE_COMMIT: commit}, responses: patchResponses(options)});
+test('the release job checks the PR again before it releases', t => {
+	const check = options => runStep(t, release, 'Check the release PR again', {env: {RELEASE_VERSION: '1.2.3', GH_RELEASE_COMMIT: commit}, responses: releaseResponses(options)});
 	assert.equal(check().status, 0);
 	const moved = check({tip: later});
 	assert.equal(moved.status, 1);
 	assert.match(moved.stdout, /not at a{40}/);
 	assert.equal(check({reviews: []}).status, 1);
+	assert.match(job('release'), /name: Check the release PR again\n[\s\S]+name: Release\n/);
 });
 
 test('an existing release is completed only when a workflow created it and its ZIP', t => {
@@ -381,7 +349,7 @@ function plugin(t) {
 	return {cwd, git, commitFiles, at, trunk, line, find};
 }
 
-test('X.Y.0 is built on trunk once, and every patch on its line', t => {
+test('a line starts on trunk, and everything later is built on the line', t => {
 	const {git, commitFiles, at, trunk, line, find} = plugin(t);
 	const builds = (version, outputs) => {
 		const run = find(version);
@@ -395,7 +363,14 @@ test('X.Y.0 is built on trunk once, and every patch on its line', t => {
 
 	git('update-ref', '-d', 'refs/remotes/origin/release/1.2/fix');
 	const ref = 'refs/heads/release/1.2';
-	let tip = commitFiles(at('1.2.0'));
+	let tip;
+	// It has the version that trunk had, until X.Y.0 is prepared.
+	for (const version of ['1.2.0-dev', '1.9.0-dev', '1.1.4', '1.2.0']) {
+		tip = commitFiles({...at('1.1.4'), 'package.json': JSON.stringify({version})});
+		line(tip);
+		builds('1.2.0', {again: 'false', ref, restore: 'false', sha: tip});
+	}
+	tip = commitFiles(at('1.2.0'));
 	line(tip);
 	builds('1.2.0', {again: 'true', ref, restore: 'false', sha: tip});
 	for (const [released, next] of [['1.2.0', '1.2.1'], ['1.2.1', '1.2.2'], ['1.2.9', '1.2.10']]) {
@@ -445,14 +420,6 @@ test('a version is not built on a line that it does not follow', t => {
 	refuses('1.2.8', /refs\/tags\/1\.2\.7 is at version 1\.2\.8/);
 	git('tag', '1.2.9', commitFiles({'package.json': null}));
 	refuses('1.2.10', /Could not read the version/);
-});
-
-test('a line that was not prepared can not be prepared again', t => {
-	const {trunk, line, find} = plugin(t);
-	line(trunk);
-	const run = find('1.2.0');
-	assert.equal(run.status, 1);
-	assert.match(run.stdout, /isn't the last release of 1\.2 \(none\)/);
 });
 
 test('only a version that was prepared before can go without text for users', t => {

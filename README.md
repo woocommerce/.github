@@ -247,10 +247,10 @@ Every `X.Y.Z` is released from one `release/X.Y` branch, which is never merged b
 `X.Y.0` and patches are released in the same way:
 
 1. Press **Prepare release**. Central opens the release PR, from a `prepare/` branch into `release/X.Y`.
-2. Have someone approve that PR, then merge it. Nothing is merged into trunk, so conflicts with trunk don't matter.
+2. Once its checks pass, have someone approve that PR, then merge it. Nothing is merged into trunk, so conflicts with trunk don't matter.
 3. Press **Build and tag**. It releases the commit that the PR landed as.
 
-Something merged into `release/X.Y` after the release PR needs a new one: press **Prepare release** for the same version again. It adds the new changes to that version's changelog. Do the same if a release PR was merged without an approval, or after the branch had moved. If there's nothing new to add, the new PR is empty and only asks for the approval.
+Until the version is tagged, something merged into `release/X.Y` after the release PR needs a new one: press **Prepare release** for the same version again. It adds the new changes to that version's changelog. Do the same if a release PR was merged without an approval, or after the branch had moved. If there's nothing new to add, the new PR is empty and only asks for the approval.
 
 **Build and tag** refuses a version unless its release PR came from a bot, someone with write access approved it before it was merged, and exactly the approved content landed on the commit it was prepared on. Central also checks that its own app opened the PR. Every check that trunk's rulesets require must have passed on the release PR, so the workflows of those checks have to run on PRs into `release/**` too. **Build and tag** also refuses a version that still has a change file or an `x.x.x` to replace.
 

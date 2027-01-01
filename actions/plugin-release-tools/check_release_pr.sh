@@ -83,7 +83,7 @@ missing=$(jq -nr --slurpfile rules <(printf '%s' "$rules") --slurpfile runs <(pr
         select(. == [] or any(.[]; .passed | not)) | $check.context) | unique | join(", ")
 ') || fail "Could not tell which checks trunk requires. Its rules need at least one."
 if [[ -n "$missing" ]]; then
-    fail "Trunk requires checks that did not pass on pull request #$number at $head: $missing. Rerun them there. If one never ran, make its workflow run on pull requests into release/** too, on trunk, and backport that. $again"
+    fail "Trunk requires checks that did not pass on pull request #$number at $head: $missing. Wait for them or rerun them there, then press Build and tag again. Only if one never ran: make its workflow run on pull requests into release/** too, on trunk, then backport that and prepare $version again."
 fi
 
 echo "commit=$commit" >> "$GITHUB_OUTPUT"

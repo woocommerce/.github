@@ -164,7 +164,7 @@ for (const [label, options, message] of [
 	['reviews that can\'t be read', {reviews: 'fail'}, /Could not read the reviews/],
 	['a failed required check', {runs: [run(1, 'success'), run(2, 'failure')]}, /did not pass on pull request #7 at d{40}: Required checks\./],
 	['a required check that is still running', {runs: [run(1, null, {status: 'in_progress'})]}, /did not pass .+: Required checks\./],
-	['a required check that never ran', {runs: [run(1, 'success', {name: 'Other'})]}, /did not pass .+: Required checks\. .+ Press Prepare release for 1\.2\.3 again/],
+	['a required check that never ran', {runs: [run(1, 'success', {name: 'Other'})]}, /did not pass .+: Required checks\. .+ prepare 1\.2\.3 again/],
 	['a required check that another app reported', {runs: [run(1, 'success', {app: 2})]}, /did not pass .+: Required checks\./],
 	['a required check that failed for one of two apps', {rules: [requires('ci', null)], runs: [run(1, 'success', {name: 'ci'}), run(2, 'failure', {name: 'ci', app: 2})]}, /did not pass .+: ci\./],
 	['a required commit status that failed', {rules: [requires(), requires('ci', null)], statuses: [{id: 1, context: 'ci', state: 'failure'}]}, /did not pass .+: ci\./],

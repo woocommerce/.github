@@ -125,7 +125,8 @@ jobs:
                   fi
                   # Before its first release, a line can have any version: it has the one trunk had.
                   if [[ "$restore" != true && ( -z "$last" || "$current" == "$VERSION" ) ]]; then
-                    heading=$(git show "$sha:changelog.txt" | grep -m 1 '^= ') || fail "changelog.txt has no versions at $sha."
+                    # A plugin's first release finds none.
+                    heading=$(git show "$sha:changelog.txt" | grep -m 1 '^= ') || true
                     if [[ "$heading" == "= $VERSION - "* ]]; then
                       again=true
                     elif [[ -n "$last" ]]; then
@@ -234,7 +235,7 @@ jobs:
 
             # WordPress.org reads the changelog from readme.txt (config.woo.release.readmeChangelog).
             - name: Sync readme.txt changelog
-              if: steps.changes.outputs.found && fromJSON(steps.config.outputs.json).release.readmeChangelog
+              if: steps.base.outputs.restore != 'true' && fromJSON(steps.config.outputs.json).release.readmeChangelog
               env:
                 RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
               run: |

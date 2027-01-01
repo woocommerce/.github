@@ -47,11 +47,11 @@ awk '
     run && /^          / { print substr($0, 11) }
 ' "$root/.github/workflows/plugin-check.yml" > stable-tag.sh
 test -s stable-tag.sh
-for version in 1.3.0-dev 1.3.0; do
-    printf '<?php\n/**\n * Plugin Name: Example\n * Version: %s\n * @version 1.0.0-dev\n */\n' "$version" > example/example.php
+for version in 1.3.0-dev '1.3.0-dev */' 1.3.0; do
+    printf '<?php\n/**\n * Plugin Name: Example\n * Version: %s\n * Version: 1.0.0-dev\n */\n' "$version" > example/example.php
     : > ignored
     PLUGIN_DIR=example MAIN_FILE=example.php GITHUB_OUTPUT=ignored bash -e stable-tag.sh
-    [[ $(cat ignored) == "$([[ $version != *-dev ]] || echo ignore-code=stable_tag_mismatch)" ]]
+    [[ $(cat ignored) == "$([[ $version != *-dev* ]] || echo ignore-code=stable_tag_mismatch)" ]]
 done
 cd - > /dev/null
 

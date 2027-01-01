@@ -87,7 +87,7 @@ jobs:
           MAIN_FILE: ${{ fromJSON(needs.config.result == 'skipped' && inputs.event-config || needs.config.outputs.json).mainFile }}
         run: |
           header=$(grep -iE -m 1 '^[[:space:]/*#@]*Version:' "$PLUGIN_DIR/$MAIN_FILE" || true)
-          if [[ "$header" =~ :[[:space:]]*[0-9.]+-dev[[:space:]]*$ ]]; then
+          if [[ "$header" =~ :[[:space:]]*[0-9.]+-dev([[:space:]*]|$) ]]; then
             echo "ignore-code=stable_tag_mismatch" >> "$GITHUB_OUTPUT"
           fi
 

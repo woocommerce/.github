@@ -357,6 +357,7 @@ class BackportTest(unittest.TestCase):
             ("readme.txt has no == Changelog == section", {"readme.txt": "Stable tag: 1.2.0\n"}, {"readme.txt": f"Stable tag: 1.2.1\n\n= 1.2.1 - 2026-02-02 =\n{ENTRY}"}),
             ("what preparing 1.2.1 changes: readme.txt", {"readme.txt": replace("tag: 1.2.0", "tag: trunk")}, {}),
             ("what preparing 1.2.1 changes: plugin.php", {"plugin.php": "* Version: 1.2.1-dev\n"}, {}),
+            ("what preparing 1.2.1 changes: plugin.php", {"plugin.php": "* Version: 1.2.1beta1\n"}, {}),
             ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": "VERSION = '1.1.9'\nVERSION = '1.2.1'\n"}, {}),
             ("what preparing 1.2.1 changes: src/version.php", {"src/version.php": "VERSION = '1.2.1'\nVERSION = '1.2.0'\n"}, {"src/version.php": lambda text: text}),
             ("at 1.2.1, but its changelog.txt doesn't start with", {"package.json": replace("1.2.0", "1.2.1")}, {}),
@@ -522,7 +523,7 @@ class BackportTest(unittest.TestCase):
         self.git("switch", "--quiet", self.base)
         self.commit({"package.json": replace("1.2.0", "1.2.0-dev")})
         self.prepare("1.2.0", {"package.json": replace("1.2.0-dev", "1.2.0")}, changes=())
-        self.assertRejected("release/1.2 is at 1.2.0-dev, but its changelog.txt doesn't start with that version")
+        self.assertRejected("release/1.2 is at 1.2.0-dev, but its changelog.txt already starts with 1.2.0")
 
     def test_a_preparation_of_the_wrong_version(self):
         self.git("switch", "--quiet", self.base)

@@ -17,7 +17,7 @@ UNDERLINE_START='\e[4m'
 UNDERLINE_STOP='\e[0m'
 
 # Keeps a suffix such as -dev, so that a release can't ship with it.
-VERSION_ON_LINE='s/[^0-9.]*\([0-9.]*\(-[0-9A-Za-z.-]*\)\{0,1\}\).*/\1/'
+VERSION_ON_LINE='s/[^0-9.]*\([0-9A-Za-z.+-]*\).*/\1/'
 
 # GET BASE PHP VERSIONS.
 PHP_HEADER_VERSION=$( awk '/\* *Version/ {print}' "$MAIN_PLUGIN_FILE" | sed "$VERSION_ON_LINE" )

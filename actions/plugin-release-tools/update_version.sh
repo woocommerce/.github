@@ -144,7 +144,7 @@ update_version_in_files() {
     # Update readme.txt — only the "Stable tag" field. It names the last release, while trunk's version can be
     # the next one with -dev.
     if [[ -f "readme.txt" ]]; then
-        sedi "s/Stable tag: [0-9][0-9A-Za-z.-]*/Stable tag: $new_version/" "readme.txt"
+        sedi "s/Stable tag: [0-9][0-9A-Za-z.+-]*/Stable tag: $new_version/" "readme.txt"
         print_success "Updated readme.txt"
     else
         print_warning "readme.txt not found, skipping..."

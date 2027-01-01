@@ -53,8 +53,10 @@ bash "$tools/sync_readme_changelog.sh" "$RELEASE_VERSION"
 [[ $(grep -cFx '= 1.2.4 - 2026-11-17 =' readme.txt) == 1 ]]
 bash "$tools/check_versions.sh"
 cp example-extension.php "$fixture/main.php"
-sed 's/Version: 1\.2\.4/&-dev/' "$fixture/main.php" > example-extension.php
-expect_failure '1.2.4-dev' bash "$tools/check_versions.sh"
+for suffix in -dev beta1; do
+    sed "s/Version: 1\.2\.4/&$suffix/" "$fixture/main.php" > example-extension.php
+    expect_failure "1.2.4$suffix" bash "$tools/check_versions.sh"
+done
 cp "$fixture/main.php" example-extension.php
 expect_failure 'does not match' env RELEASE_VERSION=1.2.5 bash "$tools/check_versions.sh"
 cp changelog.txt "$fixture/changelog.txt"

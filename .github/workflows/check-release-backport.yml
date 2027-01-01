@@ -177,7 +177,7 @@ jobs:
               # the same text, changelogger keeps one.
               before, others = split(lines(base, "changelog.txt"), version)
               if (before is None) == (old == version) and not (first and before is None):
-                  fail(f"{release} is at {old}, but its changelog.txt doesn't start with that version.")
+                  fail(f"{release} is at {old}, but its changelog.txt " + ("doesn't start with that version." if before is None else f"already starts with {version}."))
               after, kept = split(lines(head, "changelog.txt"), version)
               new = {*filter(None, (entry(base, path, version) for path in compiled))}
               def texts(entries):
@@ -205,7 +205,7 @@ jobs:
                   if path == main:
                       content = re.sub(rb"(?m)^( *\* Version: )%s" % re.escape(old.encode()), rb"\g<1>" + version.encode(), content)
                   if path == "readme.txt":
-                      content = re.sub(rb"(?m)^(.*?Stable tag: )[0-9][0-9A-Za-z.-]*", rb"\g<1>" + version.encode(), content)
+                      content = re.sub(rb"(?m)^(.*?Stable tag: )[0-9][0-9A-Za-z.+-]*", rb"\g<1>" + version.encode(), content)
                   for file, pattern in strings:
                       if file == path:
                           was, now = (pattern.removeprefix("^").replace("%s", name, 1).encode() for name in (old, version))
@@ -225,7 +225,7 @@ jobs:
               if settings(head, "package.json").get("version") != version:
                   different.add("package.json")
               for file, name in ((main, rb"\* *Version"), ("readme.txt", rb"Stable tag")):
-                  found = [re.match(rb"[^0-9.]*([0-9.]*(?:-[0-9A-Za-z.-]*)?)", line)[1] for line in lines(head, file) if re.search(name, line)]
+                  found = [re.match(rb"[^0-9.]*([0-9A-Za-z.+-]*)", line)[1] for line in lines(head, file) if re.search(name, line)]
                   # Bash drops the empty lines at the end, from comments such as "* Version information".
                   if b"\n".join(found).rstrip(b"\n") != version.encode():
                       different.add(file)

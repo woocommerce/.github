@@ -1,0 +1,321 @@
+name: Start Release (central deploy)
+
+# Woo's implementation of the "Prepare: release-start.yml" step of Automattic/release-central's
+# release contract, and the central-deploy counterpart of plugin-release-start.yml. Central checks
+# the artifact this run uploads, never that this workflow ran: change it only with the contract. It
+# bumps the versions and compiles the changelog like Start Release, but pushes nothing: it uploads
+# the result as a release-patch-<run attempt> artifact (release.patch and release.json). The central
+# release workflow, which holds the release credentials, checks this run and opens the PR. The caller
+# keeps the workflow_dispatch inputs and forwards no secrets. Until plugin-release-start.yml is
+# removed, apply changes to the steps both share here too.
+#
+# It always runs from trunk, but only a line's first preparation is built on trunk: central cuts
+# release/X.Y there for X.Y.0. Everything later is built on that branch. Trunk's own version doesn't
+# matter, and usually ends in -dev. Preparing the same version again adds what was backported since, and
+# the patch is empty if there's nothing to add. If a released line has no branch, this only names its
+# last tag, with an empty patch: central creates the branch there, so that fixes can be backported.
+#
+#   start:
+#     name: Start
+#     uses: woocommerce/.github/.github/workflows/plugin-release-start-central.yml@<commit SHA>
+#     with:
+#       version: ${{ inputs.version }}
+#       wp_version: ${{ inputs.wp_version }}
+#       wc_version: ${{ inputs.wc_version }}
+
+on:
+  workflow_call:
+    inputs:
+      # Release version (X.Y.Z).
+      version:
+        type: string
+        required: true
+      # WordPress and WooCommerce "tested up to" (X.Y); empty keeps the current value.
+      wp_version:
+        type: string
+        default: ''
+      wc_version:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+
+    prepare-release:
+        name: Prepare release patch
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        env:
+          VERSION: ${{ inputs.version }}
+          WP_VERSION: ${{ inputs.wp_version }}
+          WC_VERSION: ${{ inputs.wc_version }}
+
+        steps:
+
+            # All branches and tags too, to find the commit that the version is built on.
+            - name: Checkout the dispatched commit
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                ref: ${{ github.sha }}
+                fetch-depth: 0
+                persist-credentials: false
+
+            - name: Validate inputs
+              run: |
+                if [[ "$GITHUB_REF" != refs/heads/trunk ]]; then
+                  echo "::error::Run Start Release from trunk."
+                  exit 1
+                fi
+                if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                  echo "::error::Invalid version format. Expected X.Y.Z."
+                  exit 1
+                fi
+                if [[ -n "$WP_VERSION" && ! "$WP_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+                  echo "::error::Invalid WP version format. Expected X.X."
+                  exit 1
+                fi
+                if [[ -n "$WC_VERSION" && ! "$WC_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+                  echo "::error::Invalid WC version format. Expected X.X."
+                  exit 1
+                fi
+
+            # Central finds the base itself and refuses a patch built on another commit.
+            - name: Find the commit to build on
+              id: base
+              run: |
+                fail() {
+                  echo "::error::$1"
+                  exit 1
+                }
+                line=${VERSION%.*}
+                branch=release/$line
+                tags=$(git for-each-ref --sort=version:refname --format='%(refname:strip=2)' "refs/tags/$line.*")
+                last=$(awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ {last = $0} END {print last}' <<< "$tags")
+                if [[ -z "$last" && "$VERSION" != *.0 ]]; then
+                  fail "There's no $line release to build $VERSION on. A patch is never built on trunk."
+                fi
+                if [[ -n "$last" ]] && (( 10#${VERSION##*.} <= 10#${last##*.} )); then
+                  fail "$last is already tagged. The next release of $line has to be higher."
+                fi
+
+                # This also lists branches below it, such as release/1.2/fix.
+                branches=$(git for-each-ref --format='%(objectname) %(refname:lstrip=3)' "refs/remotes/origin/$branch")
+                sha=$(awk -v branch="$branch" '$2 == branch {print $1}' <<< "$branches")
+                if [[ -n "$sha" ]]; then
+                  ref=refs/heads/$branch
+                elif [[ -n "$last" ]]; then
+                  ref=refs/tags/$last
+                  sha=$(git rev-parse "$ref^{commit}")
+                else
+                  ref=refs/heads/trunk
+                  sha=$GITHUB_SHA
+                fi
+
+                again=false
+                restore=false
+                if [[ "$ref" == refs/tags/* ]]; then
+                  restore=true
+                fi
+                current=$(git show "$sha:package.json" | jq -er '.version | strings') || fail "Could not read the version in package.json at $sha."
+                if [[ -n "$last" ]] && ! git merge-base --is-ancestor "refs/tags/$last" "$sha"; then
+                  fail "$branch doesn't contain the last release, $last."
+                fi
+                # Before its first release, a line can have any version, like trunk.
+                if [[ "$restore" != true && ( -z "$last" || "$current" == "$VERSION" ) ]]; then
+                  # A plugin's first release finds none.
+                  heading=$(git show "$sha:changelog.txt" | grep -m 1 '^= ') || true
+                  if [[ "$heading" == "= $VERSION - "* ]]; then
+                    again=true
+                  elif [[ -n "$last" ]]; then
+                    fail "$branch is at $VERSION, but its changelog.txt doesn't start with $VERSION."
+                  fi
+                elif [[ "$current" != "$last" ]]; then
+                  fail "$ref is at version $current, which isn't the last release of $line ($last). If $current was prepared but not released, prepare $current again."
+                fi
+
+                git checkout --quiet --detach "$sha"
+                {
+                  echo "again=$again"
+                  echo "ref=$ref"
+                  echo "restore=$restore"
+                  echo "sha=$sha"
+                } >> "$GITHUB_OUTPUT"
+                echo "Building $VERSION on $ref at $sha."
+
+            # Preparing a version again doesn't need any: someone may only have to approve what's there.
+            # A tag has none left, because they were compiled for its release.
+            - name: Check for change files
+              id: changes
+              env:
+                AGAIN: ${{ steps.base.outputs.again }}
+                RESTORE: ${{ steps.base.outputs.restore }}
+              run: |
+                # Ignore dotfiles: changelog/.gitkeep keeps the directory in git.
+                files=
+                text=
+                if [[ -d changelog && "$RESTORE" != true ]]; then
+                  files=$(find changelog -maxdepth 1 -type f ! -name '.*')
+                  # What comes after the headers is for users.
+                  text=$(find changelog -maxdepth 1 -type f ! -name '.*' -exec awk '
+                    FNR == 1 {body = 0} body && NF {print} /^[[:space:]]*$/ {body = 1}' {} +)
+                fi
+                if [[ -z "$text" && "$AGAIN" != true && "$RESTORE" != true ]]; then
+                  echo "::error::No change file under changelog/ has text for users. Nothing to release."
+                  exit 1
+                fi
+                {
+                  echo "found=$([[ -z "$files" ]] || echo true)"
+                  echo "text=$([[ -z "$text" ]] || echo true)"
+                } >> "$GITHUB_OUTPUT"
+                echo "Change files to compile: ${files:-none}"
+
+            - name: Set up PHP
+              uses: $/actions/setup-plugin-env
+              with:
+                php-version: '8.4'
+
+            - name: Read plugin metadata
+              id: config
+              if: steps.base.outputs.restore != 'true'
+              uses: $/actions/read-plugin-config
+              with:
+                checkout: 'false'
+
+            - name: Load release tools
+              id: tools
+              uses: $/actions/plugin-release-tools
+
+            - name: Bump versions
+              if: steps.base.outputs.restore != 'true'
+              env:
+                RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+                CONFIG_READER: ${{ steps.config.outputs.reader }}
+              run: |
+                ARGS=( "$VERSION" )
+                [[ -n "$WP_VERSION" ]] && ARGS+=( --wp "$WP_VERSION" )
+                [[ -n "$WC_VERSION" ]] && ARGS+=( --wc "$WC_VERSION" )
+                bash "$RELEASE_TOOLS/update_version.sh" "${ARGS[@]}"
+
+            - name: Install PHP dependencies
+              if: steps.changes.outputs.found
+              run: composer install --prefer-dist --no-progress --no-ansi --no-interaction
+
+            # Use the PR validator over all the change files that the release will compile.
+            - name: Validate all changelog entries
+              if: steps.changes.outputs.found
+              uses: $/actions/check-changelog
+              with:
+                all: 'true'
+
+            - name: Compile changelog
+              if: steps.changes.outputs.found
+              env:
+                AGAIN: ${{ steps.base.outputs.again }}
+                HAS_TEXT: ${{ steps.changes.outputs.text }}
+              run: |
+                # Compiles changelog/ into changelog.txt under the release version and
+                # today's date, then deletes the change files it consumed. Deliberately
+                # no --yes: in non-interactive mode that would push past a bad change
+                # file instead of stopping the release.
+                if [[ "$AGAIN" != true ]]; then
+                  php vendor/bin/changelogger write --use-version="$VERSION" --no-interaction
+                elif [[ "$HAS_TEXT" == true ]]; then
+                  # Adds to the version's entries, and changes their date to today.
+                  php vendor/bin/changelogger write --amend --use-version="$VERSION" --no-interaction
+                else
+                  # changelogger stops when no change file has text for users.
+                  find changelog -maxdepth 1 -type f ! -name '.*' -delete
+                fi
+
+                echo "Compiled changelog entries for ${VERSION}:"
+                sed -n '3,/^$/p' changelog.txt
+
+            # WordPress.org reads the changelog from readme.txt (config.woo.release.readmeChangelog).
+            - name: Sync readme.txt changelog
+              if: steps.base.outputs.restore != 'true' && fromJSON(steps.config.outputs.json).release.readmeChangelog
+              env:
+                RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+              run: |
+                # Replace the version's entries if it was prepared before.
+                awk -v heading="= $VERSION - " '/^==/ {inside = /^== Changelog ==/} /^=/ {skip = 0} inside && index($0, heading) == 1 {skip = 1} !skip; /^$/ {skip = 0}' readme.txt > readme.txt.tmp
+                mv readme.txt.tmp readme.txt
+                bash "$RELEASE_TOOLS/sync_readme_changelog.sh" "$VERSION"
+
+            # Build and tag checks this too, but by then the change files are gone and the PR is merged.
+            - name: Check the prepared versions
+              if: steps.base.outputs.restore != 'true'
+              env:
+                RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+                CONFIG_READER: ${{ steps.config.outputs.reader }}
+                RELEASE_VERSION: ${{ env.VERSION }}
+              run: bash "$RELEASE_TOOLS/check_versions.sh"
+
+            - name: Commit the release changes
+              run: |
+                git config user.name "github-actions[bot]"
+                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                # Compiling and syncing the changelog can add a final newline. Central refuses a patch
+                # that does.
+                for file in changelog.txt readme.txt; do
+                  if [[ -f "$file" && -n $(git show "HEAD:$file" | tail -c1) && -z $(tail -c1 "$file") ]]; then
+                    truncate -s -1 "$file"
+                  fi
+                done
+                git add -u
+                git commit --allow-empty -m "Bump version to ${VERSION}"
+
+            - name: Prepare the release patch
+              id: patch
+              env:
+                BASE_REF: ${{ steps.base.outputs.ref }}
+                BASE_SHA: ${{ steps.base.outputs.sha }}
+                RESTORE: ${{ steps.base.outputs.restore }}
+              run: |
+                set -o pipefail
+                if [[ $(git rev-parse HEAD~1) != "$BASE_SHA" ]]; then
+                  echo "::error::The release commit must sit on $BASE_SHA."
+                  exit 1
+                fi
+                CHANGELOG=$(git show HEAD:changelog.txt | awk -v heading="= ${VERSION} - " 'index($0, heading) == 1 && !found {found=1; next} found && /^= /{done=1} found && !done')
+                if [[ -z "$CHANGELOG" && "$RESTORE" != true ]]; then
+                  echo "::error::changelog.txt has no entries under '= ${VERSION} - '."
+                  exit 1
+                fi
+
+                PATCH_DIR=$(mktemp -d "$RUNNER_TEMP/release-patch.XXXXXX")
+                echo "dir=$PATCH_DIR" >> "$GITHUB_OUTPUT"
+                # Central takes only a text diff, also for files that .gitattributes marks as binary.
+                git diff --text --full-index --no-ext-diff --no-textconv --no-renames --no-color \
+                  "$BASE_SHA" HEAD > "$PATCH_DIR/release.patch"
+                jq -n \
+                  --arg version "$VERSION" \
+                  --arg base_sha "$BASE_SHA" \
+                  --arg base_ref "$BASE_REF" \
+                  --arg workflow_sha "$GITHUB_SHA" \
+                  --arg wp_version "$WP_VERSION" \
+                  --arg wc_version "$WC_VERSION" \
+                  --arg changelog "$CHANGELOG" \
+                  '{version: $version, base_sha: $base_sha, base_ref: $base_ref, workflow_sha: $workflow_sha, wp_version: $wp_version, wc_version: $wc_version, changelog: $changelog}' \
+                  > "$PATCH_DIR/release.json"
+
+                {
+                  if [[ "$RESTORE" == true ]]; then
+                    echo "The branch for ${VERSION} is missing. Central checks whether it can restore it from \`${BASE_REF}\` at \`${BASE_SHA}\`. After that, backport the fixes and prepare ${VERSION} again."
+                  else
+                    echo "Prepared the ${VERSION} release patch on \`${BASE_REF}\` at \`${BASE_SHA}\`. The central release workflow opens the PR."
+                  fi
+                  echo ""
+                  git diff --stat "$BASE_SHA" HEAD | sed 's/^/    /'
+                } >> "$GITHUB_STEP_SUMMARY"
+
+            - name: Upload the release patch
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                name: release-patch-${{ github.run_attempt }}
+                path: |
+                  ${{ steps.patch.outputs.dir }}/release.patch
+                  ${{ steps.patch.outputs.dir }}/release.json
+                if-no-files-found: error
+                retention-days: 3

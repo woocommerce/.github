@@ -1,0 +1,359 @@
+name: Publish release (central deploy)
+
+# Woo's implementation of the "Build and tag: ci-release.yml" step of Automattic/release-central's
+# release contract, and the central-deploy counterpart of plugin-release.yml. Central checks what
+# this run hands over (the release-candidate artifact name, the `Release (<commit> <sha256>)` job
+# and the GitHub release), never that this workflow ran: change those outputs only with the
+# contract. It pins the approved commit, runs the plugin's checks on it, builds the production ZIP
+# once, verifies it with Plugin Check and E2E, and creates the GitHub release. It stops there: the
+# central release workflow deploys that archive and finishes the release. The caller has a `version`
+# workflow_dispatch input, runs from trunk and holds the concurrency group. It forwards no secrets;
+# don't use `secrets: inherit`.
+#
+# Every version of a line is released from its one release/X.Y branch, X.Y.0 included. It's approved on
+# its release PR, which central opens from a prepare/ branch into release/X.Y. The commit that PR landed
+# as is the release (check_release_pr.sh).
+#
+# Its jobs repeat plugin-release.yml's up to the GitHub release: until that workflow is removed,
+# apply changes to both. A failed run can't be rerun: central accepts only a run's first attempt.
+#
+# E2E gets its private plugins (config.woo.e2e.privatePlugins) from the private dependencies broker,
+# which needs them in the plugin's .github/a8c-apps.json, and the caller's job needs `id-token: write`
+# and `actions: write`. https://github.com/Automattic/a8c-workflows/blob/trunk/docs/private-dependencies.md
+#
+#   publish:
+#     name: Publish
+#     permissions:
+#       actions: write
+#       checks: read
+#       contents: write
+#       id-token: write
+#       pull-requests: read
+#       statuses: read
+#     uses: woocommerce/.github/.github/workflows/plugin-release-central.yml@<commit SHA>
+#     with:
+#       version: ${{ inputs.version }}
+
+on:
+  workflow_call:
+    inputs:
+      # Release version (X.Y.Z).
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+
+    # Release jobs check out a branch SHA without saving dependency caches in trunk.
+    check-versions:
+        name: Check versions
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+          release_version: ${{ steps.candidate.outputs.version }}
+          commit: ${{ steps.candidate.outputs.commit }}
+          config: ${{ steps.config.outputs.json }}
+          private-e2e-plugins: ${{ steps.e2e-config.outputs.private-plugins }}
+
+        permissions:
+          checks: read
+          contents: read
+          pull-requests: read
+          statuses: read
+        steps:
+
+            - name: Load release tools
+              id: tools
+              uses: $/actions/plugin-release-tools
+
+            - name: Resolve release PR and commit
+              id: candidate
+              env:
+                GH_TOKEN: ${{ github.token }}
+                RELEASE_VERSION: ${{ inputs.version }}
+                RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+              run: |
+                if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+                  echo "::error::Central refuses a build that was rerun. Press Build and tag again in Releases V2."
+                  exit 1
+                fi
+                if [[ "$GITHUB_REF" != refs/heads/trunk || ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                  echo "::error::Run this workflow from trunk with an X.Y.Z version."
+                  exit 1
+                fi
+                echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+                bash "$RELEASE_TOOLS/check_release_pr.sh" "$RELEASE_VERSION"
+
+            - name: Checkout trunk metadata
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                persist-credentials: false
+
+            - name: Checkout release commit
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                ref: ${{ steps.candidate.outputs.commit }}
+                path: release-candidate
+                persist-credentials: false
+
+            # Capabilities and deployment settings come from trunk. Version checks read the candidate.
+            - name: Read plugin metadata
+              id: config
+              uses: $/actions/read-plugin-config
+              with:
+                checkout: 'false'
+
+            - name: Check versions
+              working-directory: release-candidate
+              env:
+                RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+                RELEASE_VERSION: ${{ steps.candidate.outputs.version }}
+                CONFIG_READER: ${{ steps.config.outputs.reader }}
+              run: |
+                echo "Releasing $RELEASE_VERSION from \`$(git rev-parse HEAD)\`." >> "$GITHUB_STEP_SUMMARY"
+                bash "$RELEASE_TOOLS/check_versions.sh"
+
+            # A backport brings its change file and x.x.x along, and only a preparation turns them into
+            # changelog entries and the version. Any that are left were merged after it.
+            - name: Check that everything was prepared
+              working-directory: release-candidate
+              env:
+                RELEASE_VERSION: ${{ steps.candidate.outputs.version }}
+              run: |
+                git ls-files -- changelog ':!changelog/.*' > "$RUNNER_TEMP/unprepared"
+                git grep -lF x.x.x -- '*.php' '*.js' '*.json' '*.txt' '*.css' '*.scss' \
+                  ':!package.json' ':!readme.txt' ':!changelog.txt' ':!tests' >> "$RUNNER_TEMP/unprepared" || [[ $? == 1 ]]
+                if [[ -s "$RUNNER_TEMP/unprepared" ]]; then
+                  cat "$RUNNER_TEMP/unprepared"
+                  echo "::error::These files changed after $RELEASE_VERSION was prepared. Press Prepare release for $RELEASE_VERSION again in Releases V2."
+                  exit 1
+                fi
+
+            - name: Read release candidate E2E dependencies
+              id: e2e-config
+              if: ${{ fromJSON(steps.config.outputs.json).capabilities.e2e }}
+              working-directory: release-candidate
+              env:
+                CONFIG_READER: ${{ steps.config.outputs.reader }}
+              run: |
+                config=$(bash "$CONFIG_READER")
+                jq -r '"private-plugins=\(.e2e.privatePlugins)"' <<< "$config" >> "$GITHUB_OUTPUT"
+
+    php-lint:
+        name: PHP
+        needs: check-versions
+        uses: ./.github/workflows/plugin-php-lint.yml
+        with:
+          checkout-ref: ${{ needs.check-versions.outputs.commit }}
+
+    js-lint:
+        if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.js }}
+        name: JS Linting
+        needs: check-versions
+        uses: ./.github/workflows/plugin-js-lint.yml
+        with:
+          checkout-ref: ${{ needs.check-versions.outputs.commit }}
+
+    php-tests:
+        if: ${{ fromJSON(needs.check-versions.outputs.config).capabilities.phpunit }}
+        name: PHP
+        needs: [check-versions, php-lint]
+        uses: ./.github/workflows/plugin-phpunit.yml
+        with:
+          checkout-ref: ${{ needs.check-versions.outputs.commit }}
+
+    build_project:
+        if: ${{ !failure() && !cancelled() }}
+        name: Package
+        needs: [check-versions, php-tests, php-lint, js-lint]
+        uses: ./.github/workflows/plugin-build-zip.yml
+        with:
+          checkout-ref: ${{ needs.check-versions.outputs.commit }}
+          # Named after the commit it built, so the central workflow can find this run for the approved
+          # commit.
+          artifact-name: release-candidate-${{ needs.check-versions.outputs.commit }}-${{ github.run_attempt }}
+
+    # E2E's private plugins, from the broker. Waits for the build, so they can't reach the release ZIP.
+    deps:
+        name: Private dependencies
+        needs: [check-versions, build_project]
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            needs.check-versions.outputs.private-e2e-plugins == 'true' }}
+        permissions:
+          id-token: write
+        uses: Automattic/a8c-workflows/.github/workflows/private-dependencies.yml@1ac1d296d3f6dd3611bf950d8f6c392c6dd1208d # v1.0.1
+
+    e2e-tests:
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            fromJSON(needs.check-versions.outputs.config).capabilities.e2e &&
+            (needs.deps.result == 'success' ||
+              (needs.deps.result == 'skipped' && needs.check-versions.outputs.private-e2e-plugins != 'true')) }}
+        name: E2E tests
+        needs: [check-versions, build_project, deps]
+        permissions:
+          contents: read
+          actions: read
+        uses: ./.github/workflows/plugin-e2e-private-deps.yml
+        with:
+          artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+          source-sha: ${{ needs.build_project.outputs.source-sha }}
+          sha256: ${{ needs.build_project.outputs.sha256 }}
+          checkout-ref: ${{ needs.check-versions.outputs.commit }}
+          trusted-plugins: true
+          private-dependencies-cache-key: ${{ needs.deps.outputs.cache-key }}
+          require-current-attempt-cache: true
+
+    # Release runs from trunk, so other branches could restore the cache until it is deleted.
+    # Central needs a successful run, so a failed cleanup shows as an error annotation instead.
+    deps-cleanup:
+        name: Delete private dependencies
+        needs: [deps, e2e-tests]
+        if: ${{ always() && needs.deps.result != 'skipped' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        continue-on-error: true
+        permissions:
+          actions: write
+        steps:
+          - uses: $/actions/clean-private-dependencies
+            with:
+              cache-key: ${{ needs.deps.outputs.cache-key }}
+
+    check-release-archive:
+        # A plain `if:` would also skip this when the plugin has no JavaScript lint or PHPUnit.
+        if: ${{ !failure() && !cancelled() && needs.build_project.result == 'success' && fromJSON(needs.check-versions.outputs.config).capabilities.pluginCheck }}
+        name: Check release archive
+        needs: [build_project, check-versions]
+        permissions:
+          contents: read
+          actions: read
+        uses: ./.github/workflows/plugin-check.yml
+        with:
+          artifact-id: ${{ needs.build_project.outputs.artifact-id }}
+          source-sha: ${{ needs.build_project.outputs.source-sha }}
+          expected-source-sha: ${{ needs.check-versions.outputs.commit }}
+          sha256: ${{ needs.build_project.outputs.sha256 }}
+
+    release:
+        # When E2E or Plugin Check is enabled, a skipped job cannot satisfy the release gate.
+        if: >-
+          ${{ !failure() && !cancelled() &&
+            needs.build_project.result == 'success' &&
+            (!fromJSON(needs.check-versions.outputs.config).capabilities.e2e || needs.e2e-tests.result == 'success') &&
+            (!fromJSON(needs.check-versions.outputs.config).capabilities.pluginCheck || needs.check-release-archive.result == 'success') }}
+        # The name records the released commit and SHA-256. This job runs no plugin code, so the
+        # central workflow relies on it to tie the release asset to the approved commit.
+        name: Release (${{ needs.check-versions.outputs.commit }} ${{ needs.build_project.outputs.sha256 }})
+        needs: [ check-release-archive, e2e-tests, build_project, check-versions ]
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+          contents: write
+          actions: read
+          checks: read
+          pull-requests: read
+          statuses: read
+        env:
+          GH_RELEASE_COMMIT: ${{ needs.check-versions.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.check-versions.outputs.release_version }}
+          RELEASE_ARCHIVE: ${{ needs.build_project.outputs.slug }}.zip
+          CANDIDATE_SHA: ${{ needs.build_project.outputs.source-sha }}
+          CANDIDATE_SHA256: ${{ needs.build_project.outputs.sha256 }}
+
+        steps:
+
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                ref: ${{ needs.check-versions.outputs.commit }}
+                persist-credentials: false
+
+            - name: Load release tools
+              id: tools
+              uses: $/actions/plugin-release-tools
+
+            # The build job ran plugin code, so check its outputs before using them.
+            - name: Check the release candidate identity
+              env:
+                CANDIDATE_ID: ${{ needs.build_project.outputs.artifact-id }}
+              run: |
+                # Re-run failed jobs skips Check versions. Central would refuse the release this makes.
+                if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+                  echo "::error::Central refuses a build that was rerun. Press Build and tag again in Releases V2."
+                  exit 1
+                fi
+                if [[ ! "$CANDIDATE_ID" =~ ^[1-9][0-9]*$ ]]; then
+                  echo "A single release candidate artifact ID is required." >&2
+                  exit 1
+                fi
+                if [[ ! "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ || ! "$CANDIDATE_SHA256" =~ ^[a-f0-9]{64}$ ||
+                      ! "$RELEASE_ARCHIVE" =~ ^[a-z0-9]+(-[a-z0-9]+)*\.zip$ ]]; then
+                  echo "The build reported an invalid source SHA, SHA-256 or archive name." >&2
+                  exit 1
+                fi
+
+            - name: Download the release artifact
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                artifact-ids: ${{ needs.build_project.outputs.artifact-id }}
+                path: ${{ runner.temp }}/release-candidate
+
+            - name: Install tools
+              run: |
+                sudo apt-get install jq
+
+            - name: Verify release artifact
+              run: |
+                test "$GH_RELEASE_COMMIT" = "$CANDIDATE_SHA"
+                candidate="$RUNNER_TEMP/release-candidate/$RELEASE_ARCHIVE"
+                [[ -f "$candidate" && ! -L "$candidate" ]]
+                mv -fT "$candidate" "$RELEASE_ARCHIVE"
+                printf '%s  %s\n' "$CANDIDATE_SHA256" "$RELEASE_ARCHIVE" | sha256sum --check --strict -
+                test -n "$RELEASE_VERSION"
+                test -s "$RELEASE_ARCHIVE"
+                jq -e --arg version "$RELEASE_VERSION" '.version == $version' package.json > /dev/null
+
+            # The checks took a while. Central refuses a release of any commit but the approved one.
+            - name: Check the release PR again
+              env:
+                GH_TOKEN: ${{ github.token }}
+                RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+              run: bash "$RELEASE_TOOLS/check_release_pr.sh" "$RELEASE_VERSION" "$GH_RELEASE_COMMIT"
+
+            # release.sh completes a release that already exists, such as a draft. Central deploys only
+            # a release and ZIP that a workflow created.
+            - name: Check who created an existing release
+              env:
+                GH_TOKEN: ${{ github.token }}
+              run: |
+                releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+                jq -es --arg version "$RELEASE_VERSION" --arg archive "$RELEASE_ARCHIVE" '
+                  [.[][] | select(.tag_name == $version) | .author, (.assets[] | select(.name == $archive) | .uploader)] |
+                  all(.login == "github-actions[bot]")
+                ' <<< "$releases" > /dev/null || {
+                  echo "::error::Someone created release $RELEASE_VERSION or its ZIP by hand, so central can't deploy it. If it was never deployed, delete the release, have a repository admin delete its tag, then press Build and tag again in Releases V2."
+                  exit 1
+                }
+
+            - name: Release
+              env:
+                GH_TOKEN: ${{ github.token }}
+                # Don't let gh pick the repository from the checkout's git remotes.
+                GH_REPO: ${{ github.repository }}
+                RELEASE_TOOLS: ${{ steps.tools.outputs.directory }}
+              run: |
+                bash "$RELEASE_TOOLS/release.sh" || {
+                  echo "::error::Don't rerun this build. If an earlier one already released $RELEASE_VERSION, see the troubleshooting table in release-central's README."
+                  exit 1
+                }
+
+            - name: Hand over to the central release workflow
+              run: |
+                echo "Released \`${RELEASE_ARCHIVE}\` for ${RELEASE_VERSION} (SHA-256 \`${CANDIDATE_SHA256}\`). The central release workflow deploys it and finishes the release." >> "$GITHUB_STEP_SUMMARY"

@@ -52,6 +52,13 @@ bash "$tools/sync_readme_changelog.sh" "$RELEASE_VERSION"
 bash "$tools/sync_readme_changelog.sh" "$RELEASE_VERSION"
 [[ $(grep -cFx '= 1.2.4 - 2026-11-17 =' readme.txt) == 1 ]]
 bash "$tools/check_versions.sh"
+# A readme.txt without a blank line below the heading gets one below the new entries.
+awk '{print} /^== Changelog ==/ {exit}' readme.txt > "$fixture/readme.txt"
+cp readme.txt "$fixture/readme-synced.txt"
+printf '= 1.2.3 - 2026-11-15 =\n* Fix - Earlier release.\n' >> "$fixture/readme.txt"
+cp "$fixture/readme.txt" readme.txt
+bash "$tools/sync_readme_changelog.sh" "$RELEASE_VERSION"
+cmp readme.txt "$fixture/readme-synced.txt"
 expect_failure 'does not match' env RELEASE_VERSION=1.2.5 bash "$tools/check_versions.sh"
 cp changelog.txt "$fixture/changelog.txt"
 printf '= 1.2.4 - invalid =\n* Fix - Release contents.\n' > changelog.txt

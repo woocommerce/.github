@@ -88,6 +88,8 @@ jobs:
         run: bash tests/cron-failures.sh
       - name: Test trunk CI
         run: node --test tests/trunk-ci.cjs
+      - name: Test the central release workflows
+        run: node --test tests/release-central.cjs
       - name: Set up PHP ZIP extraction for QIT package tests
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
